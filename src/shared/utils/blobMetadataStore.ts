@@ -23,6 +23,7 @@ type StoredMetadata = {
   folderPath?: string | null;
   audio?: StoredAudioMetadata | null;
   updatedAt?: number;
+  createdAt?: number;
   lastCheckedAt?: number;
 };
 
@@ -145,6 +146,10 @@ const collapseStoredMetadata = (metadata: StoredMetadata): StoredMetadata => {
   if (typeof updatedSeconds === "number") {
     collapsed.updatedAt = updatedSeconds;
   }
+  const createdSeconds = toStoredSeconds(metadata.createdAt ?? undefined);
+  if (typeof createdSeconds === "number") {
+    collapsed.createdAt = createdSeconds;
+  }
   const checkedSeconds = toStoredSeconds(metadata.lastCheckedAt ?? undefined);
   if (typeof checkedSeconds === "number") {
     collapsed.lastCheckedAt = checkedSeconds;
@@ -170,6 +175,10 @@ const expandStoredMetadata = (metadata?: StoredMetadata): StoredMetadata | undef
   const updatedMs = fromStoredSeconds(metadata.updatedAt ?? undefined);
   if (typeof updatedMs === "number") {
     expanded.updatedAt = updatedMs;
+  }
+  const createdMs = fromStoredSeconds(metadata.createdAt ?? undefined);
+  if (typeof createdMs === "number") {
+    expanded.createdAt = createdMs;
   }
   const checkedMs = fromStoredSeconds(metadata.lastCheckedAt ?? undefined);
   if (typeof checkedMs === "number") {
@@ -392,6 +401,7 @@ export function setStoredBlobMetadata(
   const folderProvided = Object.prototype.hasOwnProperty.call(metadata, "folderPath");
   const audioProvided = Object.prototype.hasOwnProperty.call(metadata, "audio");
   const updatedProvided = Object.prototype.hasOwnProperty.call(metadata, "updatedAt");
+  const createdProvided = Object.prototype.hasOwnProperty.call(metadata, "createdAt");
   const checkedProvided = Object.prototype.hasOwnProperty.call(metadata, "lastCheckedAt");
 
   const next: StoredMetadata = {};
@@ -445,6 +455,14 @@ export function setStoredBlobMetadata(
     next.lastCheckedAt = current.lastCheckedAt;
   }
 
+  if (createdProvided) {
+    if (typeof metadata.createdAt === "number" && Number.isFinite(metadata.createdAt)) {
+      next.createdAt = Math.max(0, Math.trunc(metadata.createdAt));
+    }
+  } else if (typeof current.createdAt === "number") {
+    next.createdAt = current.createdAt;
+  }
+
   if (typeof next.name !== "string") delete next.name;
   if (typeof next.type !== "string") delete next.type;
   if (typeof next.lastCheckedAt !== "number") delete next.lastCheckedAt;
@@ -465,13 +483,17 @@ export function setStoredBlobMetadata(
   const currentChecked =
     typeof current.lastCheckedAt === "number" ? current.lastCheckedAt : undefined;
   const nextChecked = typeof next.lastCheckedAt === "number" ? next.lastCheckedAt : undefined;
+  const currentCreated =
+    typeof current.createdAt === "number" ? current.createdAt : undefined;
+  const nextCreated = typeof next.createdAt === "number" ? next.createdAt : undefined;
 
   const contentChanged =
     currentName !== nextName ||
     currentType !== nextType ||
     currentFolder !== nextFolder ||
     !isAudioEqual(currentAudio, nextAudio) ||
-    currentChecked !== nextChecked;
+    currentChecked !== nextChecked ||
+    currentCreated !== nextCreated;
 
   let nextUpdatedAt: number | undefined;
   if (updatedProvided) {
@@ -496,6 +518,7 @@ export function setStoredBlobMetadata(
     !next.type &&
     !next.audio &&
     !next.lastCheckedAt &&
+    !next.createdAt &&
     typeof next.updatedAt !== "number"
   ) {
     if (serverStore[sha256]) {
@@ -715,6 +738,9 @@ export function applyAliasUpdate(
     name: normalizedAlias,
     updatedAt,
   };
+  if (typeof createdAtSeconds === "number" && Number.isFinite(createdAtSeconds)) {
+    payload.createdAt = Math.max(0, createdAtSeconds) * 1000;
+  }
   setStoredBlobMetadata(undefined, sha256, payload);
   if (serverUrl) {
     setStoredBlobMetadata(serverUrl, sha256, payload);
@@ -961,6 +987,9 @@ export function applyFolderUpdate(
     folderPath: normalized,
     updatedAt,
   };
+  if (typeof createdAtSeconds === "number" && Number.isFinite(createdAtSeconds)) {
+    payload.createdAt = Math.max(0, createdAtSeconds) * 1000;
+  }
   setStoredBlobMetadata(undefined, sha256, payload);
   if (serverUrl) {
     setStoredBlobMetadata(serverUrl, sha256, payload);

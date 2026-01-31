@@ -425,10 +425,14 @@ export const BlobList: React.FC<BlobListProps> = ({
         typeof privateInfo?.url === "string" && privateInfo.url.trim().length > 0
           ? privateInfo.url.trim()
           : null;
+      const createdAtRaw = overrides?.createdAt ?? (overrides as any)?.created_at ?? (privateMeta as any)?.created_at ?? (blob as any).created_at;
+      let uploaded = typeof createdAtRaw === "number" ? createdAtRaw : (blob.uploaded ?? 0);
+      if (uploaded > 1_000_000_000_000) uploaded = Math.floor(uploaded / 1000);
       return {
         ...blob,
         type: mergedType,
         name: mergedName,
+        uploaded,
         url: blob.url || (normalizedBase ? `${normalizedBase}/${blob.sha256}` : undefined),
         serverUrl: normalizedBase ?? blob.serverUrl,
         requiresAuth: blob.requiresAuth ?? requiresAuth,
@@ -680,8 +684,8 @@ export const BlobList: React.FC<BlobListProps> = ({
       const canPreview = canBlobPreview(blob, detectedKind, kind);
       const isPdf = kind === "pdf";
       const isDocLike = kind === "doc" || kind === "document";
-      const previewUrl = !isPdf && !isDocLike && canPreview ? rawPreviewUrl : null;
-      const disablePreview = isPdf || isDocLike || !canPreview;
+      const previewUrl = !isPdf && !isDocLike && (canPreview || kind === "unknown") ? rawPreviewUrl : null;
+      const disablePreview = isPdf || isDocLike || (!canPreview && kind !== "unknown");
 
       const directLinks: { url: string; label: string }[] = [];
       const seenLinks = new Set<string>();
@@ -759,9 +763,9 @@ export const BlobList: React.FC<BlobListProps> = ({
         addLink(
           `${normalizedBase}/${normalizedSha}`,
           nameHint ??
-            summaryOriginNames.get(normalizedBase) ??
-            deriveServerNameFromUrl(normalizedBase) ??
-            normalizedBase,
+          summaryOriginNames.get(normalizedBase) ??
+          deriveServerNameFromUrl(normalizedBase) ??
+          normalizedBase,
         );
       };
 
@@ -1138,385 +1142,449 @@ const ListLayout: React.FC<{
   openShareDialog,
   activeShareDialogSha,
 }) => {
-  const handleMove = useCallback(
-    (blob: BlossomBlob) => {
-      onMove?.(blob);
-    },
-    [onMove],
-  );
-  const selectAllRef = useRef<HTMLInputElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const listOuterRef = useRef<HTMLDivElement | null>(null);
-  const getMenuBoundary = useCallback(() => listOuterRef.current, []);
-  const [container, setContainer] = useState({ width: 0, height: 0 });
-  const [actionsColumnWidth, setActionsColumnWidth] = useState<number | null>(null);
+    const handleMove = useCallback(
+      (blob: BlossomBlob) => {
+        onMove?.(blob);
+      },
+      [onMove],
+    );
+    const selectAllRef = useRef<HTMLInputElement | null>(null);
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const listOuterRef = useRef<HTMLDivElement | null>(null);
+    const getMenuBoundary = useCallback(() => listOuterRef.current, []);
+    const [container, setContainer] = useState({ width: 0, height: 0 });
+    const [actionsColumnWidth, setActionsColumnWidth] = useState<number | null>(null);
 
-  const listWidth = container.width > 0 ? Math.max(0, container.width - 1) : container.width || 0;
-  const fallbackCompact = typeof window !== "undefined" ? window.innerWidth < 640 : false;
-  const isCompactList = container.width > 0 ? container.width < 640 : fallbackCompact;
-  const listRowHeight = isCompactList ? LIST_ROW_HEIGHT_COMPACT : LIST_ROW_HEIGHT;
+    const listWidth = container.width > 0 ? Math.max(0, container.width - 1) : container.width || 0;
+    const fallbackCompact = typeof window !== "undefined" ? window.innerWidth < 640 : false;
+    const isCompactList = container.width > 0 ? container.width < 640 : fallbackCompact;
+    const listRowHeight = isCompactList ? LIST_ROW_HEIGHT_COMPACT : LIST_ROW_HEIGHT;
 
-  const handleActionsWidthChange = useCallback((width: number | null) => {
-    if (typeof width !== "number" || !Number.isFinite(width) || width <= 0) {
-      setActionsColumnWidth(null);
-      return;
-    }
-    setActionsColumnWidth(previous => {
-      if (previous === null) return width;
-      return Math.abs(previous - width) > 1 ? width : previous;
-    });
-  }, []);
-
-  useEffect(() => {
-    setActionsColumnWidth(null);
-  }, [isMusicView, isCompactList]);
-
-  const allSelected = blobs.length > 0 && blobs.every(blob => selected.has(blob.sha256));
-  const partiallySelected = !allSelected && blobs.some(blob => selected.has(blob.sha256));
-
-  useEffect(() => {
-    if (selectAllRef.current) {
-      selectAllRef.current.indeterminate = partiallySelected;
-    }
-  }, [partiallySelected, allSelected]);
-
-  useLayoutEffect(() => {
-    const element = containerRef.current;
-    if (!element) return;
-
-    const update = () => setContainer({ width: element.clientWidth, height: element.clientHeight });
-
-    update();
-
-    if (typeof ResizeObserver === "function") {
-      const observer = new ResizeObserver(update);
-      observer.observe(element);
-      return () => observer.disconnect();
-    }
-
-    const handleResize = () => update();
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, [blobs.length]);
-
-  useLayoutEffect(() => {
-    const outer = listOuterRef.current;
-    if (!outer) return;
-    const previous = outer.style.overflowX;
-    const previousPaddingRight = outer.style.paddingRight;
-    const previousMarginRight = outer.style.marginRight;
-    const previousBoxSizing = outer.style.boxSizing;
-    outer.style.overflowX = "hidden";
-    outer.style.paddingRight = "0.5rem";
-    outer.style.marginRight = "-0.5rem";
-    outer.style.boxSizing = "content-box";
-    return () => {
-      outer.style.overflowX = previous;
-      outer.style.paddingRight = previousPaddingRight;
-      outer.style.marginRight = previousMarginRight;
-      outer.style.boxSizing = previousBoxSizing;
-    };
-  }, [listWidth]);
-  const estimatedHeight = (listRowHeight + LIST_ROW_GAP) * Math.min(blobs.length, 8);
-  const listHeight =
-    container.height > 0
-      ? container.height
-      : Math.min(480, Math.max(listRowHeight + LIST_ROW_GAP, estimatedHeight));
-  const listOverscanCount = useMemo(() => {
-    const visibleRows =
-      container.height > 0
-        ? Math.max(1, Math.ceil(container.height / (listRowHeight + LIST_ROW_GAP)))
-        : 4;
-    const dynamicOverscan = visibleRows + 2;
-    return Math.min(MAX_LIST_OVERSCAN, Math.max(MIN_LIST_OVERSCAN, dynamicOverscan));
-  }, [container.height, listRowHeight]);
-
-  const headerIndicator = useCallback(
-    (key: SortKey) => {
-      if (!sortConfig || sortConfig.key !== key) return null;
-      return sortConfig.direction === "asc" ? "^" : "v";
-    },
-    [sortConfig],
-  );
-
-  const handleSelectAll: React.ChangeEventHandler<HTMLInputElement> = event => {
-    const value = event.target.checked;
-    if (onSelectMany) {
-      onSelectMany(
-        blobs.map(blob => blob.sha256),
-        value,
-      );
-    } else {
-      blobs.forEach(blob => {
-        const isSelected = selected.has(blob.sha256);
-        if (value && !isSelected) onToggle(blob.sha256);
-        if (!value && isSelected) onToggle(blob.sha256);
-      });
-    }
-  };
-
-  const itemData = useMemo(
-    () => ({
-      blobs,
-      baseUrl,
-      requiresAuth,
-      signTemplate,
-      serverType,
-      selected,
-      onToggle,
-      onDelete,
-      onDownload,
-      onPreview,
-      onPlay,
-      onShare,
-      onRename,
-      onRepublishMetadata,
-      onMove: handleMove,
-      onCopyTo,
-      onOpenList,
-      folderRecords,
-      onShareFolder,
-      onUnshareFolder,
-      folderShareBusyPath,
-      currentTrackUrl,
-      currentTrackStatus,
-      detectedKinds,
-      onDetect,
-      onBlobVisible,
-      replicaInfo,
-      isMusicView,
-      audioMetadata,
-      showPreviews,
-      resolveCoverEntry,
-      handleActionsWidthChange,
-      getMenuBoundary,
-      isCompactList,
-      listRowHeight,
-      actionsColumnWidth,
-      privateLinkServiceConfigured,
-      openShareDialog,
-      activeShareDialogSha,
-    }),
-    [
-      blobs,
-      baseUrl,
-      requiresAuth,
-      signTemplate,
-      serverType,
-      selected,
-      onToggle,
-      onDelete,
-      onDownload,
-      onPreview,
-      onPlay,
-      onShare,
-      onRename,
-      onRepublishMetadata,
-      handleMove,
-      onCopyTo,
-      onOpenList,
-      folderRecords,
-      onShareFolder,
-      onUnshareFolder,
-      folderShareBusyPath,
-      currentTrackUrl,
-      currentTrackStatus,
-      detectedKinds,
-      onDetect,
-      onBlobVisible,
-      replicaInfo,
-      isMusicView,
-      audioMetadata,
-      showPreviews,
-      resolveCoverEntry,
-      handleActionsWidthChange,
-      getMenuBoundary,
-      isCompactList,
-      listRowHeight,
-      actionsColumnWidth,
-      privateLinkServiceConfigured,
-      openShareDialog,
-      activeShareDialogSha,
-    ],
-  );
-
-  const Row = useCallback(
-    ({
-      index,
-      style,
-      data,
-    }: {
-      index: number;
-      style: React.CSSProperties;
-      data: typeof itemData;
-    }) => {
-      const {
-        blobs: listBlobs,
-        baseUrl: rowBaseUrl,
-        requiresAuth: rowRequiresAuth,
-        signTemplate: rowSignTemplate,
-        serverType: rowServerType,
-        selected: rowSelected,
-        onToggle: rowOnToggle,
-        onDelete: rowOnDelete,
-        onDownload: rowOnDownload,
-        onPreview: rowOnPreview,
-        onPlay: rowOnPlay,
-        onShare: rowOnShare,
-        onRename: rowOnRename,
-        onRepublishMetadata: rowOnRepublishMetadata,
-        onMove: rowOnMove,
-        onCopyTo: rowOnCopyTo,
-        onOpenList: rowOnOpenList,
-        currentTrackUrl: rowCurrentTrackUrl,
-        currentTrackStatus: rowCurrentTrackStatus,
-        detectedKinds: rowDetectedKinds,
-        onDetect: rowOnDetect,
-        onBlobVisible: rowOnBlobVisible,
-        replicaInfo: rowReplicaInfo,
-        isMusicView: rowIsMusicView,
-        audioMetadata: rowAudioMetadata,
-        showPreviews: rowShowPreviews,
-        resolveCoverEntry: rowResolveCoverEntry,
-        handleActionsWidthChange: rowHandleActionsWidthChange,
-        getMenuBoundary: rowGetMenuBoundary,
-        isCompactList: rowIsCompactList,
-        listRowHeight: rowListRowHeight,
-        actionsColumnWidth: rowActionsColumnWidth,
-        folderRecords: rowFolderRecords,
-        onShareFolder: rowOnShareFolder,
-        onUnshareFolder: rowOnUnshareFolder,
-        folderShareBusyPath: rowFolderShareBusyPath,
-        privateLinkServiceConfigured: rowPrivateLinkServiceConfigured,
-        openShareDialog: rowOpenShareDialog,
-        activeShareDialogSha: rowActiveShareDialogSha,
-      } = data;
-
-      const blob = listBlobs[index];
-      if (!blob) return null;
-
-      const rawTop =
-        typeof style.top === "number" ? style.top : Number.parseFloat(String(style.top ?? 0));
-      const top = Number.isFinite(rawTop) ? rawTop + LIST_ROW_GAP / 2 : rawTop;
-      const baseRowHeight = rowListRowHeight;
-      const rawHeight =
-        typeof style.height === "number"
-          ? style.height
-          : Number.parseFloat(String(style.height ?? baseRowHeight));
-      const height = Number.isFinite(rawHeight) ? rawHeight : baseRowHeight;
-      const replicaSummary = rowReplicaInfo?.get(blob.sha256);
-      const isPrivateBlob = Boolean(blob.privateData);
-      const trackMetadata = rowAudioMetadata.get(blob.sha256) ?? null;
-      const coverEntry = rowResolveCoverEntry(trackMetadata?.coverUrl ?? undefined);
-      const isSelected = rowSelected.has(blob.sha256);
-      const detectedKind = rowDetectedKinds[blob.sha256];
-
-      return (
-        <ListRow
-          key={blob.sha256}
-          top={top}
-          left={0}
-          width={listWidth}
-          height={height}
-          blob={blob}
-          baseUrl={rowBaseUrl}
-          requiresAuth={rowRequiresAuth}
-          signTemplate={rowSignTemplate}
-          serverType={rowServerType}
-          isSelected={isSelected}
-          onToggle={rowOnToggle}
-          onDelete={rowOnDelete}
-          onDownload={rowOnDownload}
-          onPreview={rowOnPreview}
-          onPlay={rowOnPlay}
-          onShare={rowOnShare}
-          onRename={rowOnRename}
-          onRepublishMetadata={rowOnRepublishMetadata}
-          onMove={rowOnMove}
-          onCopyTo={rowOnCopyTo}
-          onOpenList={rowOnOpenList}
-          folderRecords={rowFolderRecords}
-          onShareFolder={rowOnShareFolder}
-          onUnshareFolder={rowOnUnshareFolder}
-          folderShareBusyPath={rowFolderShareBusyPath}
-          currentTrackUrl={rowCurrentTrackUrl}
-          currentTrackStatus={rowCurrentTrackStatus}
-          detectedKind={detectedKind}
-          onDetect={rowOnDetect}
-          onBlobVisible={rowOnBlobVisible}
-          replicaSummary={replicaSummary}
-          isMusicListView={rowIsMusicView}
-          trackMetadata={trackMetadata}
-          onActionsWidthChange={rowHandleActionsWidthChange}
-          showPreviews={rowShowPreviews}
-          isPrivateBlob={isPrivateBlob}
-          coverEntry={coverEntry}
-          getMenuBoundary={rowGetMenuBoundary}
-          isCompactList={rowIsCompactList}
-          actionsColumnWidth={rowActionsColumnWidth}
-          privateLinkServiceConfigured={rowPrivateLinkServiceConfigured}
-          onOpenShareDialog={rowOpenShareDialog}
-          activeShareDialogSha={rowActiveShareDialogSha}
-        />
-      );
-    },
-    [itemData, listWidth],
-  );
-
-  const handleItemsRendered = useCallback(
-    ({
-      visibleStartIndex,
-      visibleStopIndex,
-    }: {
-      visibleStartIndex: number;
-      visibleStopIndex: number;
-    }) => {
-      for (let index = visibleStartIndex; index <= visibleStopIndex; index += 1) {
-        const blob = blobs[index];
-        if (blob) requestMetadata(blob.sha256);
+    const handleActionsWidthChange = useCallback((width: number | null) => {
+      if (typeof width !== "number" || !Number.isFinite(width) || width <= 0) {
+        setActionsColumnWidth(null);
+        return;
       }
-    },
-    [blobs, requestMetadata],
-  );
+      setActionsColumnWidth(previous => {
+        if (previous === null) return width;
+        return Math.abs(previous - width) > 1 ? width : previous;
+      });
+    }, []);
 
-  const renderHeader = () => {
-    if (isMusicView) {
+    useEffect(() => {
+      setActionsColumnWidth(null);
+    }, [isMusicView, isCompactList]);
+
+    const allSelected = blobs.length > 0 && blobs.every(blob => selected.has(blob.sha256));
+    const partiallySelected = !allSelected && blobs.some(blob => selected.has(blob.sha256));
+
+    useEffect(() => {
+      if (selectAllRef.current) {
+        selectAllRef.current.indeterminate = partiallySelected;
+      }
+    }, [partiallySelected, allSelected]);
+
+    useLayoutEffect(() => {
+      const element = containerRef.current;
+      if (!element) return;
+
+      const update = () => setContainer({ width: element.clientWidth, height: element.clientHeight });
+
+      update();
+
+      if (typeof ResizeObserver === "function") {
+        const observer = new ResizeObserver(update);
+        observer.observe(element);
+        return () => observer.disconnect();
+      }
+
+      const handleResize = () => update();
+      window.addEventListener("resize", handleResize);
+      return () => window.removeEventListener("resize", handleResize);
+    }, [blobs.length]);
+
+    useLayoutEffect(() => {
+      const outer = listOuterRef.current;
+      if (!outer) return;
+      const previous = outer.style.overflowX;
+      const previousPaddingRight = outer.style.paddingRight;
+      const previousMarginRight = outer.style.marginRight;
+      const previousBoxSizing = outer.style.boxSizing;
+      outer.style.overflowX = "hidden";
+      outer.style.paddingRight = "0.5rem";
+      outer.style.marginRight = "-0.5rem";
+      outer.style.boxSizing = "content-box";
+      return () => {
+        outer.style.overflowX = previous;
+        outer.style.paddingRight = previousPaddingRight;
+        outer.style.marginRight = previousMarginRight;
+        outer.style.boxSizing = previousBoxSizing;
+      };
+    }, [listWidth]);
+    const estimatedHeight = (listRowHeight + LIST_ROW_GAP) * Math.min(blobs.length, 8);
+    const listHeight =
+      container.height > 0
+        ? container.height
+        : Math.min(480, Math.max(listRowHeight + LIST_ROW_GAP, estimatedHeight));
+    const listOverscanCount = useMemo(() => {
+      const visibleRows =
+        container.height > 0
+          ? Math.max(1, Math.ceil(container.height / (listRowHeight + LIST_ROW_GAP)))
+          : 4;
+      const dynamicOverscan = visibleRows + 2;
+      return Math.min(MAX_LIST_OVERSCAN, Math.max(MIN_LIST_OVERSCAN, dynamicOverscan));
+    }, [container.height, listRowHeight]);
+
+    const headerIndicator = useCallback(
+      (key: SortKey) => {
+        if (!sortConfig || sortConfig.key !== key) return null;
+        return sortConfig.direction === "asc" ? "^" : "v";
+      },
+      [sortConfig],
+    );
+
+    const handleSelectAll: React.ChangeEventHandler<HTMLInputElement> = event => {
+      const value = event.target.checked;
+      if (onSelectMany) {
+        onSelectMany(
+          blobs.map(blob => blob.sha256),
+          value,
+        );
+      } else {
+        blobs.forEach(blob => {
+          const isSelected = selected.has(blob.sha256);
+          if (value && !isSelected) onToggle(blob.sha256);
+          if (!value && isSelected) onToggle(blob.sha256);
+        });
+      }
+    };
+
+    const itemData = useMemo(
+      () => ({
+        blobs,
+        baseUrl,
+        requiresAuth,
+        signTemplate,
+        serverType,
+        selected,
+        onToggle,
+        onDelete,
+        onDownload,
+        onPreview,
+        onPlay,
+        onShare,
+        onRename,
+        onRepublishMetadata,
+        onMove: handleMove,
+        onCopyTo,
+        onOpenList,
+        folderRecords,
+        onShareFolder,
+        onUnshareFolder,
+        folderShareBusyPath,
+        currentTrackUrl,
+        currentTrackStatus,
+        detectedKinds,
+        onDetect,
+        onBlobVisible,
+        replicaInfo,
+        isMusicView,
+        audioMetadata,
+        showPreviews,
+        resolveCoverEntry,
+        handleActionsWidthChange,
+        getMenuBoundary,
+        isCompactList,
+        listRowHeight,
+        actionsColumnWidth,
+        privateLinkServiceConfigured,
+        openShareDialog,
+        activeShareDialogSha,
+      }),
+      [
+        blobs,
+        baseUrl,
+        requiresAuth,
+        signTemplate,
+        serverType,
+        selected,
+        onToggle,
+        onDelete,
+        onDownload,
+        onPreview,
+        onPlay,
+        onShare,
+        onRename,
+        onRepublishMetadata,
+        handleMove,
+        onCopyTo,
+        onOpenList,
+        folderRecords,
+        onShareFolder,
+        onUnshareFolder,
+        folderShareBusyPath,
+        currentTrackUrl,
+        currentTrackStatus,
+        detectedKinds,
+        onDetect,
+        onBlobVisible,
+        replicaInfo,
+        isMusicView,
+        audioMetadata,
+        showPreviews,
+        resolveCoverEntry,
+        handleActionsWidthChange,
+        getMenuBoundary,
+        isCompactList,
+        listRowHeight,
+        actionsColumnWidth,
+        privateLinkServiceConfigured,
+        openShareDialog,
+        activeShareDialogSha,
+      ],
+    );
+
+    const Row = useCallback(
+      ({
+        index,
+        style,
+        data,
+      }: {
+        index: number;
+        style: React.CSSProperties;
+        data: typeof itemData;
+      }) => {
+        const {
+          blobs: listBlobs,
+          baseUrl: rowBaseUrl,
+          requiresAuth: rowRequiresAuth,
+          signTemplate: rowSignTemplate,
+          serverType: rowServerType,
+          selected: rowSelected,
+          onToggle: rowOnToggle,
+          onDelete: rowOnDelete,
+          onDownload: rowOnDownload,
+          onPreview: rowOnPreview,
+          onPlay: rowOnPlay,
+          onShare: rowOnShare,
+          onRename: rowOnRename,
+          onRepublishMetadata: rowOnRepublishMetadata,
+          onMove: rowOnMove,
+          onCopyTo: rowOnCopyTo,
+          onOpenList: rowOnOpenList,
+          currentTrackUrl: rowCurrentTrackUrl,
+          currentTrackStatus: rowCurrentTrackStatus,
+          detectedKinds: rowDetectedKinds,
+          onDetect: rowOnDetect,
+          onBlobVisible: rowOnBlobVisible,
+          replicaInfo: rowReplicaInfo,
+          isMusicView: rowIsMusicView,
+          audioMetadata: rowAudioMetadata,
+          showPreviews: rowShowPreviews,
+          resolveCoverEntry: rowResolveCoverEntry,
+          handleActionsWidthChange: rowHandleActionsWidthChange,
+          getMenuBoundary: rowGetMenuBoundary,
+          isCompactList: rowIsCompactList,
+          listRowHeight: rowListRowHeight,
+          actionsColumnWidth: rowActionsColumnWidth,
+          folderRecords: rowFolderRecords,
+          onShareFolder: rowOnShareFolder,
+          onUnshareFolder: rowOnUnshareFolder,
+          folderShareBusyPath: rowFolderShareBusyPath,
+          privateLinkServiceConfigured: rowPrivateLinkServiceConfigured,
+          openShareDialog: rowOpenShareDialog,
+          activeShareDialogSha: rowActiveShareDialogSha,
+        } = data;
+
+        const blob = listBlobs[index];
+        if (!blob) return null;
+
+        const rawTop =
+          typeof style.top === "number" ? style.top : Number.parseFloat(String(style.top ?? 0));
+        const top = Number.isFinite(rawTop) ? rawTop + LIST_ROW_GAP / 2 : rawTop;
+        const baseRowHeight = rowListRowHeight;
+        const rawHeight =
+          typeof style.height === "number"
+            ? style.height
+            : Number.parseFloat(String(style.height ?? baseRowHeight));
+        const height = Number.isFinite(rawHeight) ? rawHeight : baseRowHeight;
+        const replicaSummary = rowReplicaInfo?.get(blob.sha256);
+        const isPrivateBlob = Boolean(blob.privateData);
+        const trackMetadata = rowAudioMetadata.get(blob.sha256) ?? null;
+        const coverEntry = rowResolveCoverEntry(trackMetadata?.coverUrl ?? undefined);
+        const isSelected = rowSelected.has(blob.sha256);
+        const detectedKind = rowDetectedKinds[blob.sha256];
+
+        return (
+          <ListRow
+            key={blob.sha256}
+            top={top}
+            left={0}
+            width={listWidth}
+            height={height}
+            blob={blob}
+            baseUrl={rowBaseUrl}
+            requiresAuth={rowRequiresAuth}
+            signTemplate={rowSignTemplate}
+            serverType={rowServerType}
+            isSelected={isSelected}
+            onToggle={rowOnToggle}
+            onDelete={rowOnDelete}
+            onDownload={rowOnDownload}
+            onPreview={rowOnPreview}
+            onPlay={rowOnPlay}
+            onShare={rowOnShare}
+            onRename={rowOnRename}
+            onRepublishMetadata={rowOnRepublishMetadata}
+            onMove={rowOnMove}
+            onCopyTo={rowOnCopyTo}
+            onOpenList={rowOnOpenList}
+            folderRecords={rowFolderRecords}
+            onShareFolder={rowOnShareFolder}
+            onUnshareFolder={rowOnUnshareFolder}
+            folderShareBusyPath={rowFolderShareBusyPath}
+            currentTrackUrl={rowCurrentTrackUrl}
+            currentTrackStatus={rowCurrentTrackStatus}
+            detectedKind={detectedKind}
+            onDetect={rowOnDetect}
+            onBlobVisible={rowOnBlobVisible}
+            replicaSummary={replicaSummary}
+            isMusicListView={rowIsMusicView}
+            trackMetadata={trackMetadata}
+            onActionsWidthChange={rowHandleActionsWidthChange}
+            showPreviews={rowShowPreviews}
+            isPrivateBlob={isPrivateBlob}
+            coverEntry={coverEntry}
+            getMenuBoundary={rowGetMenuBoundary}
+            isCompactList={rowIsCompactList}
+            actionsColumnWidth={rowActionsColumnWidth}
+            privateLinkServiceConfigured={rowPrivateLinkServiceConfigured}
+            onOpenShareDialog={rowOpenShareDialog}
+            activeShareDialogSha={rowActiveShareDialogSha}
+          />
+        );
+      },
+      [itemData, listWidth],
+    );
+
+    const handleItemsRendered = useCallback(
+      ({
+        visibleStartIndex,
+        visibleStopIndex,
+      }: {
+        visibleStartIndex: number;
+        visibleStopIndex: number;
+      }) => {
+        for (let index = visibleStartIndex; index <= visibleStopIndex; index += 1) {
+          const blob = blobs[index];
+          if (blob) requestMetadata(blob.sha256);
+        }
+      },
+      [blobs, requestMetadata],
+    );
+
+    const renderHeader = () => {
+      if (isMusicView) {
+        return (
+          <div className="grid grid-cols-[40px,60px,minmax(0,1fr)] md:grid-cols-[40px,60px,minmax(0,1fr),10rem,12rem,6rem,max-content] items-center gap-2 text-xs tracking-wide text-slate-200">
+            <div className="flex justify-center">
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                checked={allSelected}
+                onChange={handleSelectAll}
+                aria-label="Select all files"
+              />
+            </div>
+            <div className="flex items-center justify-center font-semibold text-slate-300 normal-case">
+              Cover
+            </div>
+            <button
+              type="button"
+              onClick={() => onSort("name")}
+              className="flex items-center gap-1 text-left font-semibold text-slate-200 hover:text-slate-100"
+            >
+              <span>Title</span>
+              <span aria-hidden="true">{headerIndicator("name")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSort("artist")}
+              className="hidden items-center gap-1 font-semibold text-slate-200 hover:text-slate-100 md:flex"
+            >
+              <span>Artist</span>
+              <span aria-hidden="true">{headerIndicator("artist")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSort("album")}
+              className="hidden items-center gap-1 font-semibold text-slate-200 hover:text-slate-100 lg:flex"
+            >
+              <span>Album</span>
+              <span aria-hidden="true">{headerIndicator("album")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSort("duration")}
+              className="hidden items-center justify-end gap-1 font-semibold text-slate-200 hover:text-slate-100 lg:flex"
+            >
+              <span>Length</span>
+              <span aria-hidden="true">{headerIndicator("duration")}</span>
+            </button>
+            <div
+              className="hidden w-full justify-center text-center font-semibold text-slate-200 md:flex normal-case"
+              style={!isCompactList && actionsColumnWidth ? { width: actionsColumnWidth } : undefined}
+            >
+              Actions
+            </div>
+          </div>
+        );
+      }
+
       return (
-        <div className="grid grid-cols-[60px,minmax(0,1fr)] md:grid-cols-[60px,minmax(0,1fr),10rem,12rem,6rem,max-content] items-center gap-2 text-xs tracking-wide text-slate-200">
-          <div className="flex items-center justify-center font-semibold text-slate-300 normal-case">
-            Cover
+        <div className="grid grid-cols-[40px,minmax(0,1fr)] md:grid-cols-[40px,minmax(0,1fr),6rem,10rem,6rem,max-content] items-center gap-2 text-xs tracking-wide text-slate-200">
+          <div className="flex justify-center">
+            <input
+              ref={selectAllRef}
+              type="checkbox"
+              className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              checked={allSelected}
+              onChange={handleSelectAll}
+              aria-label="Select all files"
+            />
           </div>
           <button
             type="button"
             onClick={() => onSort("name")}
             className="flex items-center gap-1 text-left font-semibold text-slate-200 hover:text-slate-100"
           >
-            <span>Title</span>
+            <span>Name</span>
             <span aria-hidden="true">{headerIndicator("name")}</span>
           </button>
           <button
             type="button"
-            onClick={() => onSort("artist")}
-            className="hidden items-center gap-1 font-semibold text-slate-200 hover:text-slate-100 md:flex"
+            onClick={() => onSort("replicas")}
+            className="hidden items-center justify-center gap-1 font-semibold text-slate-200 hover:text-slate-100 md:flex"
           >
-            <span>Artist</span>
-            <span aria-hidden="true">{headerIndicator("artist")}</span>
+            <span>Servers</span>
+            <span aria-hidden="true">{headerIndicator("replicas")}</span>
           </button>
           <button
             type="button"
-            onClick={() => onSort("album")}
-            className="hidden items-center gap-1 font-semibold text-slate-200 hover:text-slate-100 lg:flex"
+            onClick={() => onSort("updated")}
+            className="hidden items-center gap-1 text-left font-semibold text-slate-200 hover:text-slate-100 md:flex"
           >
-            <span>Album</span>
-            <span aria-hidden="true">{headerIndicator("album")}</span>
+            <span>Updated</span>
+            <span aria-hidden="true">{headerIndicator("updated")}</span>
           </button>
           <button
             type="button"
-            onClick={() => onSort("duration")}
-            className="hidden items-center justify-end gap-1 font-semibold text-slate-200 hover:text-slate-100 lg:flex"
+            onClick={() => onSort("size")}
+            className="flex items-center gap-1 text-left font-semibold text-slate-200 hover:text-slate-100"
           >
-            <span>Length</span>
-            <span aria-hidden="true">{headerIndicator("duration")}</span>
+            <span>Size</span>
+            <span aria-hidden="true">{headerIndicator("size")}</span>
           </button>
           <div
             className="hidden w-full justify-center text-center font-semibold text-slate-200 md:flex normal-case"
@@ -1526,88 +1594,34 @@ const ListLayout: React.FC<{
           </div>
         </div>
       );
-    }
+    };
 
     return (
-      <div className="grid grid-cols-[40px,minmax(0,1fr)] md:grid-cols-[40px,minmax(0,1fr),6rem,10rem,6rem,max-content] items-center gap-2 text-xs tracking-wide text-slate-200">
-        <div className="flex justify-center">
-          <input
-            ref={selectAllRef}
-            type="checkbox"
-            className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-            checked={allSelected}
-            onChange={handleSelectAll}
-            aria-label="Select all files"
-          />
+      <div className="flex flex-1 min-h-0 w-full flex-col overflow-hidden overflow-x-hidden pb-1">
+        <div className="border-b border-slate-800 bg-slate-900/60 px-2 pb-2 pt-0 text-xs uppercase tracking-wide text-slate-200">
+          {renderHeader()}
         </div>
-        <button
-          type="button"
-          onClick={() => onSort("name")}
-          className="flex items-center gap-1 text-left font-semibold text-slate-200 hover:text-slate-100"
-        >
-          <span>Name</span>
-          <span aria-hidden="true">{headerIndicator("name")}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSort("replicas")}
-          className="hidden items-center justify-center gap-1 font-semibold text-slate-200 hover:text-slate-100 md:flex"
-        >
-          <span>Servers</span>
-          <span aria-hidden="true">{headerIndicator("replicas")}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSort("updated")}
-          className="hidden items-center gap-1 text-left font-semibold text-slate-200 hover:text-slate-100 md:flex"
-        >
-          <span>Updated</span>
-          <span aria-hidden="true">{headerIndicator("updated")}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSort("size")}
-          className="flex items-center gap-1 text-left font-semibold text-slate-200 hover:text-slate-100"
-        >
-          <span>Size</span>
-          <span aria-hidden="true">{headerIndicator("size")}</span>
-        </button>
-        <div
-          className="hidden w-full justify-center text-center font-semibold text-slate-200 md:flex normal-case"
-          style={!isCompactList && actionsColumnWidth ? { width: actionsColumnWidth } : undefined}
-        >
-          Actions
+        <div ref={containerRef} className="flex-1 min-h-0 overflow-hidden overflow-x-hidden">
+          {blobs.length === 0 ? (
+            <div className="p-4 text-sm text-slate-400">No content on this server yet.</div>
+          ) : (
+            <VirtualList
+              height={listHeight}
+              itemCount={blobs.length}
+              itemSize={listRowHeight + LIST_ROW_GAP}
+              width={listWidth}
+              onItemsRendered={handleItemsRendered}
+              overscanCount={listOverscanCount}
+              outerRef={listOuterRef}
+              itemData={itemData}
+            >
+              {Row}
+            </VirtualList>
+          )}
         </div>
       </div>
     );
   };
-
-  return (
-    <div className="flex flex-1 min-h-0 w-full flex-col overflow-hidden overflow-x-hidden pb-1">
-      <div className="border-b border-slate-800 bg-slate-900/60 px-2 pb-2 pt-0 text-xs uppercase tracking-wide text-slate-200">
-        {renderHeader()}
-      </div>
-      <div ref={containerRef} className="flex-1 min-h-0 overflow-hidden overflow-x-hidden">
-        {blobs.length === 0 ? (
-          <div className="p-4 text-sm text-slate-400">No content on this server yet.</div>
-        ) : (
-          <VirtualList
-            height={listHeight}
-            itemCount={blobs.length}
-            itemSize={listRowHeight + LIST_ROW_GAP}
-            width={listWidth}
-            onItemsRendered={handleItemsRendered}
-            overscanCount={listOverscanCount}
-            outerRef={listOuterRef}
-            itemData={itemData}
-          >
-            {Row}
-          </VirtualList>
-        )}
-      </div>
-    </div>
-  );
-};
 
 const GridLayout: React.FC<{
   blobs: BlossomBlob[];
@@ -1678,258 +1692,258 @@ const GridLayout: React.FC<{
   openShareDialog,
   activeShareDialogSha,
 }) => {
-  const CARD_WIDTH = 220;
-  const HORIZONTAL_GAP = 8;
-  const VERTICAL_GAP = 12;
-  const FALLBACK_MAX_WIDTH = 1280;
-  const FALLBACK_HORIZONTAL_PADDING = HORIZONTAL_GAP * 2;
-  const FALLBACK_MIN_ROWS = 3;
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const fallbackViewport = useMemo(() => {
-    if (typeof window === "undefined") {
-      return {
-        width: CARD_WIDTH * 3 + HORIZONTAL_GAP * 4,
-        height: (CARD_HEIGHT + VERTICAL_GAP) * FALLBACK_MIN_ROWS,
+    const CARD_WIDTH = 220;
+    const HORIZONTAL_GAP = 8;
+    const VERTICAL_GAP = 12;
+    const FALLBACK_MAX_WIDTH = 1280;
+    const FALLBACK_HORIZONTAL_PADDING = HORIZONTAL_GAP * 2;
+    const FALLBACK_MIN_ROWS = 3;
+    const viewportRef = useRef<HTMLDivElement | null>(null);
+    const fallbackViewport = useMemo(() => {
+      if (typeof window === "undefined") {
+        return {
+          width: CARD_WIDTH * 3 + HORIZONTAL_GAP * 4,
+          height: (CARD_HEIGHT + VERTICAL_GAP) * FALLBACK_MIN_ROWS,
+        };
+      }
+      const width = Math.max(
+        CARD_WIDTH,
+        Math.min(window.innerWidth, FALLBACK_MAX_WIDTH) - FALLBACK_HORIZONTAL_PADDING,
+      );
+      const height = Math.max(
+        CARD_HEIGHT + VERTICAL_GAP,
+        Math.floor((window.innerHeight || 800) * 0.6),
+      );
+      return { width, height };
+    }, []);
+    const [viewport, setViewport] = useState(() => ({
+      height: fallbackViewport.height,
+      width: fallbackViewport.width,
+      scrollTop: 0,
+    }));
+    const [hasMeasuredViewport, setHasMeasuredViewport] = useState(false);
+    const [openMenuBlob, setOpenMenuBlob] = useState<string | null>(null);
+    const dropdownRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
+    const getMenuBoundary = useCallback(() => viewportRef.current, []);
+    const prefetchedVisibleRef = useRef<Set<string>>(new Set());
+
+    useLayoutEffect(() => {
+      const el = viewportRef.current;
+      if (!el) return;
+      let frame: number | null = null;
+      const updateSize = () => {
+        setViewport(prev => {
+          const nextHeight = el.clientHeight;
+          const nextWidth = el.clientWidth;
+          const hasDimensions = nextHeight > 0 && nextWidth > 0;
+          if (hasDimensions && prev.height === nextHeight && prev.width === nextWidth) {
+            return prev;
+          }
+          if (!hasDimensions) {
+            return prev;
+          }
+          return { height: nextHeight, width: nextWidth, scrollTop: el.scrollTop };
+        });
+        if (el.clientHeight > 0 && el.clientWidth > 0) {
+          setHasMeasuredViewport(true);
+        }
       };
-    }
-    const width = Math.max(
-      CARD_WIDTH,
-      Math.min(window.innerWidth, FALLBACK_MAX_WIDTH) - FALLBACK_HORIZONTAL_PADDING,
-    );
-    const height = Math.max(
-      CARD_HEIGHT + VERTICAL_GAP,
-      Math.floor((window.innerHeight || 800) * 0.6),
-    );
-    return { width, height };
-  }, []);
-  const [viewport, setViewport] = useState(() => ({
-    height: fallbackViewport.height,
-    width: fallbackViewport.width,
-    scrollTop: 0,
-  }));
-  const [hasMeasuredViewport, setHasMeasuredViewport] = useState(false);
-  const [openMenuBlob, setOpenMenuBlob] = useState<string | null>(null);
-  const dropdownRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
-  const getMenuBoundary = useCallback(() => viewportRef.current, []);
-  const prefetchedVisibleRef = useRef<Set<string>>(new Set());
+      const handleScroll = () => {
+        if (frame) cancelAnimationFrame(frame);
+        frame = window.requestAnimationFrame(() => {
+          setViewport(prev => ({
+            height: prev.height || el.clientHeight,
+            width: prev.width || el.clientWidth,
+            scrollTop: el.scrollTop,
+          }));
+        });
+      };
+      const resizeObserver =
+        typeof ResizeObserver === "function" ? new ResizeObserver(() => updateSize()) : null;
+      updateSize();
+      el.addEventListener("scroll", handleScroll, { passive: true });
+      if (resizeObserver) resizeObserver.observe(el);
+      else window.addEventListener("resize", updateSize);
+      return () => {
+        if (frame) cancelAnimationFrame(frame);
+        el.removeEventListener("scroll", handleScroll);
+        if (resizeObserver) resizeObserver.disconnect();
+        else window.removeEventListener("resize", updateSize);
+      };
+    }, [blobs.length]);
 
-  useLayoutEffect(() => {
-    const el = viewportRef.current;
-    if (!el) return;
-    let frame: number | null = null;
-    const updateSize = () => {
-      setViewport(prev => {
-        const nextHeight = el.clientHeight;
-        const nextWidth = el.clientWidth;
-        const hasDimensions = nextHeight > 0 && nextWidth > 0;
-        if (hasDimensions && prev.height === nextHeight && prev.width === nextWidth) {
-          return prev;
-        }
-        if (!hasDimensions) {
-          return prev;
-        }
-        return { height: nextHeight, width: nextWidth, scrollTop: el.scrollTop };
-      });
-      if (el.clientHeight > 0 && el.clientWidth > 0) {
-        setHasMeasuredViewport(true);
+    useEffect(() => {
+      if (!openMenuBlob) return;
+
+      const activeNode = dropdownRefs.current.get(openMenuBlob);
+      if (!activeNode) {
+        setOpenMenuBlob(null);
+        return;
       }
-    };
-    const handleScroll = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(() => {
-        setViewport(prev => ({
-          height: prev.height || el.clientHeight,
-          width: prev.width || el.clientWidth,
-          scrollTop: el.scrollTop,
-        }));
+
+      const handlePointerDown = (event: PointerEvent) => {
+        const target = event.target as Node | null;
+        if (!target) return;
+        const node = dropdownRefs.current.get(openMenuBlob);
+        if (node && !node.contains(target)) {
+          setOpenMenuBlob(null);
+        }
+      };
+
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
+          setOpenMenuBlob(null);
+        }
+      };
+
+      document.addEventListener("pointerdown", handlePointerDown);
+      document.addEventListener("keydown", handleKeyDown);
+      return () => {
+        document.removeEventListener("pointerdown", handlePointerDown);
+        document.removeEventListener("keydown", handleKeyDown);
+      };
+    }, [openMenuBlob]);
+
+    const viewportHeight = hasMeasuredViewport ? viewport.height : fallbackViewport.height;
+    const viewportWidth = hasMeasuredViewport ? viewport.width : fallbackViewport.width;
+    const scrollTop = hasMeasuredViewport ? viewport.scrollTop : 0;
+    const columnCount = Math.max(
+      1,
+      Math.floor((viewportWidth + HORIZONTAL_GAP) / (CARD_WIDTH + HORIZONTAL_GAP)),
+    );
+    const effectiveColumnWidth = Math.max(
+      160,
+      Math.floor((viewportWidth - HORIZONTAL_GAP * (columnCount + 1)) / columnCount) || CARD_WIDTH,
+    );
+    const rowHeight = CARD_HEIGHT + VERTICAL_GAP;
+    const rowCount = Math.ceil(blobs.length / columnCount);
+    const overscanRows = useMemo(() => {
+      if (viewportHeight <= 0) return 2;
+      const visibleRows = Math.max(1, Math.ceil(viewportHeight / rowHeight));
+      const dynamicOverscan = Math.ceil(visibleRows / 3);
+      return Math.max(1, Math.min(3, dynamicOverscan));
+    }, [viewportHeight, rowHeight]);
+    const visibleRowCount =
+      viewportHeight > 0 ? Math.ceil(viewportHeight / rowHeight) + overscanRows * 2 : rowCount;
+    const startRow = Math.max(0, Math.floor(scrollTop / rowHeight) - overscanRows);
+    const endRow = Math.min(rowCount, startRow + visibleRowCount);
+    const visibleItems = useMemo(() => {
+      const result: Array<{ blob: BlossomBlob; row: number; col: number }> = [];
+      for (let row = startRow; row < endRow; row += 1) {
+        for (let col = 0; col < columnCount; col += 1) {
+          const index = row * columnCount + col;
+          if (index >= blobs.length) break;
+          const blob = blobs[index];
+          if (!blob) continue;
+          result.push({ blob, row, col });
+        }
+      }
+      return result;
+    }, [blobs, columnCount, endRow, startRow]);
+
+    useEffect(() => {
+      if (!visibleItems.length) return;
+      const seen = prefetchedVisibleRef.current;
+      visibleItems.forEach(({ blob }) => {
+        const sha = blob.sha256;
+        if (!sha || seen.has(sha)) return;
+        seen.add(sha);
+        onBlobVisible(sha);
       });
-    };
-    const resizeObserver =
-      typeof ResizeObserver === "function" ? new ResizeObserver(() => updateSize()) : null;
-    updateSize();
-    el.addEventListener("scroll", handleScroll, { passive: true });
-    if (resizeObserver) resizeObserver.observe(el);
-    else window.addEventListener("resize", updateSize);
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      el.removeEventListener("scroll", handleScroll);
-      if (resizeObserver) resizeObserver.disconnect();
-      else window.removeEventListener("resize", updateSize);
-    };
-  }, [blobs.length]);
+    }, [visibleItems, onBlobVisible]);
 
-  useEffect(() => {
-    if (!openMenuBlob) return;
+    useEffect(() => {
+      if (!blobs.length) {
+        prefetchedVisibleRef.current.clear();
+        return;
+      }
+      const valid = new Set<string>();
+      blobs.forEach(blob => {
+        if (blob?.sha256) {
+          valid.add(blob.sha256);
+        }
+      });
+      const tracked = prefetchedVisibleRef.current;
+      tracked.forEach(sha => {
+        if (!valid.has(sha)) {
+          tracked.delete(sha);
+        }
+      });
+    }, [blobs]);
 
-    const activeNode = dropdownRefs.current.get(openMenuBlob);
-    if (!activeNode) {
+    const handleToggleMenu = useCallback((sha: string) => {
+      setOpenMenuBlob(current => (current === sha ? null : sha));
+    }, []);
+
+    const handleCloseMenu = useCallback(() => {
       setOpenMenuBlob(null);
-      return;
-    }
+    }, []);
+    const containerHeight = rowCount * rowHeight + VERTICAL_GAP;
 
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      const node = dropdownRefs.current.get(openMenuBlob);
-      if (node && !node.contains(target)) {
-        setOpenMenuBlob(null);
-      }
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenMenuBlob(null);
-      }
-    };
-
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [openMenuBlob]);
-
-  const viewportHeight = hasMeasuredViewport ? viewport.height : fallbackViewport.height;
-  const viewportWidth = hasMeasuredViewport ? viewport.width : fallbackViewport.width;
-  const scrollTop = hasMeasuredViewport ? viewport.scrollTop : 0;
-  const columnCount = Math.max(
-    1,
-    Math.floor((viewportWidth + HORIZONTAL_GAP) / (CARD_WIDTH + HORIZONTAL_GAP)),
-  );
-  const effectiveColumnWidth = Math.max(
-    160,
-    Math.floor((viewportWidth - HORIZONTAL_GAP * (columnCount + 1)) / columnCount) || CARD_WIDTH,
-  );
-  const rowHeight = CARD_HEIGHT + VERTICAL_GAP;
-  const rowCount = Math.ceil(blobs.length / columnCount);
-  const overscanRows = useMemo(() => {
-    if (viewportHeight <= 0) return 2;
-    const visibleRows = Math.max(1, Math.ceil(viewportHeight / rowHeight));
-    const dynamicOverscan = Math.ceil(visibleRows / 3);
-    return Math.max(1, Math.min(3, dynamicOverscan));
-  }, [viewportHeight, rowHeight]);
-  const visibleRowCount =
-    viewportHeight > 0 ? Math.ceil(viewportHeight / rowHeight) + overscanRows * 2 : rowCount;
-  const startRow = Math.max(0, Math.floor(scrollTop / rowHeight) - overscanRows);
-  const endRow = Math.min(rowCount, startRow + visibleRowCount);
-  const visibleItems = useMemo(() => {
-    const result: Array<{ blob: BlossomBlob; row: number; col: number }> = [];
-    for (let row = startRow; row < endRow; row += 1) {
-      for (let col = 0; col < columnCount; col += 1) {
-        const index = row * columnCount + col;
-        if (index >= blobs.length) break;
-        const blob = blobs[index];
-        if (!blob) continue;
-        result.push({ blob, row, col });
-      }
-    }
-    return result;
-  }, [blobs, columnCount, endRow, startRow]);
-
-  useEffect(() => {
-    if (!visibleItems.length) return;
-    const seen = prefetchedVisibleRef.current;
-    visibleItems.forEach(({ blob }) => {
-      const sha = blob.sha256;
-      if (!sha || seen.has(sha)) return;
-      seen.add(sha);
-      onBlobVisible(sha);
-    });
-  }, [visibleItems, onBlobVisible]);
-
-  useEffect(() => {
-    if (!blobs.length) {
-      prefetchedVisibleRef.current.clear();
-      return;
-    }
-    const valid = new Set<string>();
-    blobs.forEach(blob => {
-      if (blob?.sha256) {
-        valid.add(blob.sha256);
-      }
-    });
-    const tracked = prefetchedVisibleRef.current;
-    tracked.forEach(sha => {
-      if (!valid.has(sha)) {
-        tracked.delete(sha);
-      }
-    });
-  }, [blobs]);
-
-  const handleToggleMenu = useCallback((sha: string) => {
-    setOpenMenuBlob(current => (current === sha ? null : sha));
-  }, []);
-
-  const handleCloseMenu = useCallback(() => {
-    setOpenMenuBlob(null);
-  }, []);
-  const containerHeight = rowCount * rowHeight + VERTICAL_GAP;
-
-  return (
-    <div className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
-      <div
-        ref={viewportRef}
-        className="relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden"
-      >
-        <div style={{ position: "relative", height: containerHeight }}>
-          {visibleItems.map(({ blob, row, col }) => (
-            <GridCard
-              key={blob.sha256}
-              blob={blob}
-              top={VERTICAL_GAP + row * rowHeight}
-              left={HORIZONTAL_GAP + col * (effectiveColumnWidth + HORIZONTAL_GAP)}
-              width={effectiveColumnWidth}
-              height={CARD_HEIGHT}
-              isSelected={selected.has(blob.sha256)}
-              baseUrl={baseUrl}
-              requiresAuth={requiresAuth}
-              signTemplate={signTemplate}
-              serverType={serverType}
-              currentTrackUrl={currentTrackUrl}
-              currentTrackStatus={currentTrackStatus}
-              detectedKind={detectedKinds[blob.sha256]}
-              audioMetadata={audioMetadata}
-              onToggle={onToggle}
-              onDelete={onDelete}
-              onDownload={onDownload}
-              onPreview={onPreview}
-              onPlay={onPlay}
-              onShare={onShare}
-              onRename={onRename}
-              onRepublishMetadata={onRepublishMetadata}
-              onMove={handleMove}
-              onCopyTo={onCopyTo}
-              onOpenList={onOpenList}
-              folderRecords={folderRecords}
-              onShareFolder={onShareFolder}
-              onUnshareFolder={onUnshareFolder}
-              folderShareBusyPath={folderShareBusyPath}
-              onDetect={onDetect}
-              onBlobVisible={onBlobVisible}
-              replicaSummary={replicaInfo?.get(blob.sha256)}
-              showPreviews={showPreviews}
-              resolveCoverEntry={resolveCoverEntry}
-              isMenuOpen={openMenuBlob === blob.sha256}
-              onToggleMenu={handleToggleMenu}
-              onCloseMenu={handleCloseMenu}
-              dropdownRefs={dropdownRefs}
-              getMenuBoundary={getMenuBoundary}
-              privateLinkServiceConfigured={privateLinkServiceConfigured}
-              onOpenShareDialog={openShareDialog}
-              activeShareDialogSha={activeShareDialogSha}
-            />
-          ))}
-          {blobs.length === 0 && (
-            <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">
-              No content on this server yet.
-            </div>
-          )}
+    return (
+      <div className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
+        <div
+          ref={viewportRef}
+          className="relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden"
+        >
+          <div style={{ position: "relative", height: containerHeight }}>
+            {visibleItems.map(({ blob, row, col }) => (
+              <GridCard
+                key={blob.sha256}
+                blob={blob}
+                top={VERTICAL_GAP + row * rowHeight}
+                left={HORIZONTAL_GAP + col * (effectiveColumnWidth + HORIZONTAL_GAP)}
+                width={effectiveColumnWidth}
+                height={CARD_HEIGHT}
+                isSelected={selected.has(blob.sha256)}
+                baseUrl={baseUrl}
+                requiresAuth={requiresAuth}
+                signTemplate={signTemplate}
+                serverType={serverType}
+                currentTrackUrl={currentTrackUrl}
+                currentTrackStatus={currentTrackStatus}
+                detectedKind={detectedKinds[blob.sha256]}
+                audioMetadata={audioMetadata}
+                onToggle={onToggle}
+                onDelete={onDelete}
+                onDownload={onDownload}
+                onPreview={onPreview}
+                onPlay={onPlay}
+                onShare={onShare}
+                onRename={onRename}
+                onRepublishMetadata={onRepublishMetadata}
+                onMove={handleMove}
+                onCopyTo={onCopyTo}
+                onOpenList={onOpenList}
+                folderRecords={folderRecords}
+                onShareFolder={onShareFolder}
+                onUnshareFolder={onUnshareFolder}
+                folderShareBusyPath={folderShareBusyPath}
+                onDetect={onDetect}
+                onBlobVisible={onBlobVisible}
+                replicaSummary={replicaInfo?.get(blob.sha256)}
+                showPreviews={showPreviews}
+                resolveCoverEntry={resolveCoverEntry}
+                isMenuOpen={openMenuBlob === blob.sha256}
+                onToggleMenu={handleToggleMenu}
+                onCloseMenu={handleCloseMenu}
+                dropdownRefs={dropdownRefs}
+                getMenuBoundary={getMenuBoundary}
+                privateLinkServiceConfigured={privateLinkServiceConfigured}
+                onOpenShareDialog={openShareDialog}
+                activeShareDialogSha={activeShareDialogSha}
+              />
+            ))}
+            {blobs.length === 0 && (
+              <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">
+                No content on this server yet.
+              </div>
+            )}
+          </div>
         </div>
       </div>
-    </div>
-  );
-};
+    );
+  };
 
 type GridCardProps = {
   blob: BlossomBlob;
@@ -1978,18 +1992,18 @@ type GridCardProps = {
 
 type GridDropdownItem =
   | {
-      key: string;
-      type: "separator";
-    }
+    key: string;
+    type: "separator";
+  }
   | {
-      key: string;
-      label: string;
-      icon: React.ReactNode;
-      onSelect: () => void;
-      ariaLabel?: string;
-      variant?: "destructive";
-      disabled?: boolean;
-    };
+    key: string;
+    label: string;
+    icon: React.ReactNode;
+    onSelect: () => void;
+    ariaLabel?: string;
+    variant?: "destructive";
+    disabled?: boolean;
+  };
 
 const isGridDropdownSeparator = (
   item: GridDropdownItem,
@@ -2112,11 +2126,11 @@ const GridCard = React.memo<GridCardProps>(
     const displayName = buildDisplayName(blob);
     const folderInfo = blob.__bloomFolderPlaceholder
       ? {
-          scope: blob.__bloomFolderScope ?? "aggregated",
-          path: blob.__bloomFolderTargetPath ?? "",
-          serverUrl: blob.serverUrl ?? null,
-          isParent: Boolean(blob.__bloomFolderIsParentLink),
-        }
+        scope: blob.__bloomFolderScope ?? "aggregated",
+        path: blob.__bloomFolderTargetPath ?? "",
+        serverUrl: blob.serverUrl ?? null,
+        isParent: Boolean(blob.__bloomFolderIsParentLink),
+      }
       : null;
     const isFolderParentLink = Boolean(folderInfo?.isParent);
     const normalizedFolderPath = folderInfo
@@ -2128,10 +2142,10 @@ const GridCard = React.memo<GridCardProps>(
         : null;
     const folderShareable = Boolean(
       folderInfo &&
-        !folderInfo.isParent &&
-        folderInfo.scope !== "private" &&
-        normalizedFolderPath !== null &&
-        folderRecord,
+      !folderInfo.isParent &&
+      folderInfo.scope !== "private" &&
+      normalizedFolderPath !== null &&
+      folderRecord,
     );
     const shareBusy = normalizedFolderPath ? folderShareBusyPath === normalizedFolderPath : false;
     const folderVisibility = folderRecord?.visibility ?? "private";
@@ -2143,10 +2157,10 @@ const GridCard = React.memo<GridCardProps>(
     const folderShareHint: FolderShareHint | null =
       folderShareable && normalizedFolderPath
         ? {
-            path: normalizedFolderPath,
-            scope: folderShareScope,
-            serverUrl: folderInfo?.serverUrl ?? blob.serverUrl ?? null,
-          }
+          path: normalizedFolderPath,
+          scope: folderShareScope,
+          serverUrl: folderInfo?.serverUrl ?? blob.serverUrl ?? null,
+        }
         : null;
 
     const shareAvailability = useMemo(
@@ -2155,33 +2169,33 @@ const GridCard = React.memo<GridCardProps>(
     );
     const disabledNeutralButtonClass = isLightTheme
       ? [
-          "disabled:border-slate-300",
-          "disabled:bg-white/95",
-          "disabled:text-slate-700",
-          "disabled:opacity-100",
-          "disabled:hover:bg-white/95",
-          "disabled:hover:text-slate-700",
-          "disabled:focus:bg-white/95",
-          "disabled:focus:text-slate-700",
-          "disabled:focus-visible:bg-white/95",
-          "disabled:focus-visible:text-slate-700",
-          "disabled:active:bg-white/95",
-          "disabled:active:text-slate-700",
-        ].join(" ")
+        "disabled:border-slate-300",
+        "disabled:bg-white/95",
+        "disabled:text-slate-700",
+        "disabled:opacity-100",
+        "disabled:hover:bg-white/95",
+        "disabled:hover:text-slate-700",
+        "disabled:focus:bg-white/95",
+        "disabled:focus:text-slate-700",
+        "disabled:focus-visible:bg-white/95",
+        "disabled:focus-visible:text-slate-700",
+        "disabled:active:bg-white/95",
+        "disabled:active:text-slate-700",
+      ].join(" ")
       : [
-          "disabled:border-slate-700",
-          "disabled:bg-slate-900/80",
-          "disabled:text-slate-100",
-          "disabled:opacity-100",
-          "disabled:hover:bg-slate-900/80",
-          "disabled:hover:text-slate-100",
-          "disabled:focus:bg-slate-900/80",
-          "disabled:focus:text-slate-100",
-          "disabled:focus-visible:bg-slate-900/80",
-          "disabled:focus-visible:text-slate-100",
-          "disabled:active:bg-slate-900/80",
-          "disabled:active:text-slate-100",
-        ].join(" ");
+        "disabled:border-slate-700",
+        "disabled:bg-slate-900/80",
+        "disabled:text-slate-100",
+        "disabled:opacity-100",
+        "disabled:hover:bg-slate-900/80",
+        "disabled:hover:text-slate-100",
+        "disabled:focus:bg-slate-900/80",
+        "disabled:focus:text-slate-100",
+        "disabled:focus-visible:bg-slate-900/80",
+        "disabled:focus-visible:text-slate-100",
+        "disabled:active:bg-slate-900/80",
+        "disabled:active:text-slate-100",
+      ].join(" ");
     const actionsMenuDisabled = isPrivateList && blob.sha256 === PRIVATE_PLACEHOLDER_SHA;
     const disabledNeutralIconClass = isLightTheme ? "text-slate-400" : "text-slate-500";
     const disabledActionsClass = actionsMenuDisabled ? disabledNeutralButtonClass : "";
@@ -2531,11 +2545,10 @@ const GridCard = React.memo<GridCardProps>(
         );
       }
       if (isAudio && onPlay && blob.url) {
-        const playingToolbarClass = `${toolbarBaseClass} ${
-          isLightTheme
-            ? "border border-slate-400 bg-slate-200 text-slate-900 shadow-sm hover:bg-slate-300"
-            : "border border-slate-600 bg-slate-700 text-slate-100 shadow-sm hover:bg-slate-600"
-        }`;
+        const playingToolbarClass = `${toolbarBaseClass} ${isLightTheme
+          ? "border border-slate-400 bg-slate-200 text-slate-900 shadow-sm hover:bg-slate-300"
+          : "border border-slate-600 bg-slate-700 text-slate-100 shadow-sm hover:bg-slate-600"
+          }`;
         const idleToolbarClass = toolbarPrimaryButtonClass;
         return (
           <button
@@ -2608,9 +2621,8 @@ const GridCard = React.memo<GridCardProps>(
             onToggle(blob.sha256);
           }
         }}
-        className={`absolute flex flex-col overflow-visible rounded-xl border box-border focus:outline-none focus:ring-2 focus:ring-emerald-500/70 focus:ring-offset-2 focus:ring-offset-slate-900 cursor-pointer transition ${
-          isSelected ? "border-emerald-500 bg-emerald-500/10" : "border-slate-800 bg-slate-900/60"
-        }`}
+        className={`absolute flex flex-col overflow-visible rounded-xl border box-border focus:outline-none focus:ring-2 focus:ring-emerald-500/70 focus:ring-offset-2 focus:ring-offset-slate-900 cursor-pointer transition ${isSelected ? "border-emerald-500 bg-emerald-500/10" : "border-slate-800 bg-slate-900/60"
+          }`}
         style={cardStyle}
       >
         <div className="relative flex-1 overflow-hidden" style={{ height: contentHeight }}>
@@ -2737,158 +2749,158 @@ const ListThumbnail: React.FC<{
   previewUrl,
   coverEntry,
 }) => {
-  const containerClass =
-    "flex h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-950/80 relative";
-  const blurhash = extractBlurhash(blob);
-  const effectiveServerType = blob.serverType ?? serverType;
-  const coverEncryption = coverEntry?.encryption;
-  const effectiveRequiresAuth = Boolean((blob.requiresAuth ?? requiresAuth) || coverEncryption);
-  const [devicePixelRatio, setDevicePixelRatio] = useState(() =>
-    typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
-  );
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const updatePixelRatio = () => {
-      setDevicePixelRatio(window.devicePixelRatio || 1);
-    };
-    updatePixelRatio();
-    window.addEventListener("resize", updatePixelRatio);
-    return () => window.removeEventListener("resize", updatePixelRatio);
-  }, []);
-
-  const THUMBNAIL_BASE_PX = 48;
-  const effectivePixelSize = THUMBNAIL_BASE_PX * devicePixelRatio;
-  const shouldLoadCompactCover = effectivePixelSize >= 136;
-  const previewName =
-    blob.__bloomFolderPlaceholder || isListLikeBlob(blob)
-      ? (blob.name ?? blob.sha256)
-      : (getBlobMetadataName(blob) ?? blob.sha256);
-
-  if (kind === "music") {
-    const fallbackContent = (
-      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-emerald-900/70 via-slate-900 to-slate-950">
-        <MusicIcon size={18} className="text-emerald-200" aria-hidden="true" />
-      </div>
+    const containerClass =
+      "flex h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-950/80 relative";
+    const blurhash = extractBlurhash(blob);
+    const effectiveServerType = blob.serverType ?? serverType;
+    const coverEncryption = coverEntry?.encryption;
+    const effectiveRequiresAuth = Boolean((blob.requiresAuth ?? requiresAuth) || coverEncryption);
+    const [devicePixelRatio, setDevicePixelRatio] = useState(() =>
+      typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
     );
-    if (showPreview && coverUrl && shouldLoadCompactCover) {
+
+    useEffect(() => {
+      if (typeof window === "undefined") return;
+      const updatePixelRatio = () => {
+        setDevicePixelRatio(window.devicePixelRatio || 1);
+      };
+      updatePixelRatio();
+      window.addEventListener("resize", updatePixelRatio);
+      return () => window.removeEventListener("resize", updatePixelRatio);
+    }, []);
+
+    const THUMBNAIL_BASE_PX = 48;
+    const effectivePixelSize = THUMBNAIL_BASE_PX * devicePixelRatio;
+    const shouldLoadCompactCover = effectivePixelSize >= 136;
+    const previewName =
+      blob.__bloomFolderPlaceholder || isListLikeBlob(blob)
+        ? (blob.name ?? blob.sha256)
+        : (getBlobMetadataName(blob) ?? blob.sha256);
+
+    if (kind === "music") {
+      const fallbackContent = (
+        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-emerald-900/70 via-slate-900 to-slate-950">
+          <MusicIcon size={18} className="text-emerald-200" aria-hidden="true" />
+        </div>
+      );
+      if (showPreview && coverUrl && shouldLoadCompactCover) {
+        return (
+          <div className={containerClass}>
+            <AudioCoverImage
+              url={coverUrl}
+              alt={`${previewName} cover art`}
+              className="h-full w-full object-cover"
+              fallback={fallbackContent}
+              requiresAuth={effectiveRequiresAuth}
+              signTemplate={effectiveRequiresAuth ? signTemplate : undefined}
+              serverType={effectiveServerType}
+              blob={blob}
+              coverEntry={coverEntry}
+              targetSize={Math.max(64, Math.min(256, Math.round(effectivePixelSize * 1.25)))}
+            />
+          </div>
+        );
+      }
+      if (showPreview && blurhash) {
+        return (
+          <div className={containerClass}>
+            <BlurhashThumbnail
+              hash={blurhash.hash}
+              width={blurhash.width}
+              height={blurhash.height}
+              alt={`${previewName} preview`}
+            />
+          </div>
+        );
+      }
+      return (
+        <div
+          className={`${containerClass} items-center justify-center bg-gradient-to-br from-emerald-900/70 via-slate-900 to-slate-950`}
+        >
+          <MusicIcon size={18} className="text-emerald-200" aria-hidden="true" />
+        </div>
+      );
+    }
+
+    if (showPreview && canPreview && previewUrl) {
       return (
         <div className={containerClass}>
-          <AudioCoverImage
-            url={coverUrl}
-            alt={`${previewName} cover art`}
-            className="h-full w-full object-cover"
-            fallback={fallbackContent}
+          <BlobPreview
+            sha={blob.sha256}
+            url={previewUrl}
+            name={previewName}
+            type={blob.type}
+            serverUrl={blob.serverUrl ?? baseUrl}
             requiresAuth={effectiveRequiresAuth}
             signTemplate={effectiveRequiresAuth ? signTemplate : undefined}
-            serverType={effectiveServerType}
+            serverType={blob.serverType ?? serverType}
+            onDetect={onDetect ?? (() => undefined)}
+            fallbackIconSize={40}
+            className="h-full w-full rounded-none border-0 bg-transparent"
+            onVisible={onVisible}
+            blurhash={blurhash}
             blob={blob}
-            coverEntry={coverEntry}
-            targetSize={Math.max(64, Math.min(256, Math.round(effectivePixelSize * 1.25)))}
           />
         </div>
       );
     }
-    if (showPreview && blurhash) {
-      return (
-        <div className={containerClass}>
-          <BlurhashThumbnail
-            hash={blurhash.hash}
-            width={blurhash.width}
-            height={blurhash.height}
-            alt={`${previewName} preview`}
-          />
-        </div>
-      );
-    }
-    return (
-      <div
-        className={`${containerClass} items-center justify-center bg-gradient-to-br from-emerald-900/70 via-slate-900 to-slate-950`}
-      >
-        <MusicIcon size={18} className="text-emerald-200" aria-hidden="true" />
-      </div>
-    );
-  }
 
-  if (showPreview && canPreview && previewUrl) {
+    if (kind === "video") {
+      return (
+        <div
+          className={`${containerClass} items-center justify-center bg-gradient-to-br from-sky-900/70 via-slate-900 to-slate-950`}
+        >
+          <VideoIcon size={18} className="text-sky-200" aria-hidden="true" />
+        </div>
+      );
+    }
+
+    if (kind === "image") {
+      return (
+        <div
+          className={`${containerClass} items-center justify-center bg-gradient-to-br from-cyan-900/70 via-slate-900 to-slate-950`}
+        >
+          <FileTypeIcon kind="image" size={18} className="text-cyan-200" aria-hidden="true" />
+        </div>
+      );
+    }
+
+    if (kind === "folder") {
+      return (
+        <div
+          className={`${containerClass} items-center justify-center bg-gradient-to-br from-amber-900/70 via-slate-900 to-slate-950`}
+        >
+          <FileTypeIcon kind="folder" size={18} className="text-amber-200" aria-hidden="true" />
+        </div>
+      );
+    }
+
+    if (kind === "document" || kind === "doc") {
+      return (
+        <div
+          className={`${containerClass} items-center justify-center bg-gradient-to-br from-purple-900/70 via-slate-900 to-slate-950`}
+        >
+          <DocumentIcon size={18} className="text-purple-200" aria-hidden="true" />
+        </div>
+      );
+    }
+
+    if (kind === "pdf") {
+      return (
+        <div
+          className={`${containerClass} items-center justify-center bg-gradient-to-br from-red-900/70 via-slate-900 to-slate-950`}
+        >
+          <FileTypeIcon kind="pdf" size={18} className="text-red-200" aria-hidden="true" />
+        </div>
+      );
+    }
+
     return (
       <div className={containerClass}>
-        <BlobPreview
-          sha={blob.sha256}
-          url={previewUrl}
-          name={previewName}
-          type={blob.type}
-          serverUrl={blob.serverUrl ?? baseUrl}
-          requiresAuth={effectiveRequiresAuth}
-          signTemplate={effectiveRequiresAuth ? signTemplate : undefined}
-          serverType={blob.serverType ?? serverType}
-          onDetect={onDetect ?? (() => undefined)}
-          fallbackIconSize={40}
-          className="h-full w-full rounded-none border-0 bg-transparent"
-          onVisible={onVisible}
-          blurhash={blurhash}
-          blob={blob}
-        />
+        <FileTypeIcon kind={kind} size={40} className="text-slate-300" />
       </div>
     );
-  }
-
-  if (kind === "video") {
-    return (
-      <div
-        className={`${containerClass} items-center justify-center bg-gradient-to-br from-sky-900/70 via-slate-900 to-slate-950`}
-      >
-        <VideoIcon size={18} className="text-sky-200" aria-hidden="true" />
-      </div>
-    );
-  }
-
-  if (kind === "image") {
-    return (
-      <div
-        className={`${containerClass} items-center justify-center bg-gradient-to-br from-cyan-900/70 via-slate-900 to-slate-950`}
-      >
-        <FileTypeIcon kind="image" size={18} className="text-cyan-200" aria-hidden="true" />
-      </div>
-    );
-  }
-
-  if (kind === "folder") {
-    return (
-      <div
-        className={`${containerClass} items-center justify-center bg-gradient-to-br from-amber-900/70 via-slate-900 to-slate-950`}
-      >
-        <FileTypeIcon kind="folder" size={18} className="text-amber-200" aria-hidden="true" />
-      </div>
-    );
-  }
-
-  if (kind === "document" || kind === "doc") {
-    return (
-      <div
-        className={`${containerClass} items-center justify-center bg-gradient-to-br from-purple-900/70 via-slate-900 to-slate-950`}
-      >
-        <DocumentIcon size={18} className="text-purple-200" aria-hidden="true" />
-      </div>
-    );
-  }
-
-  if (kind === "pdf") {
-    return (
-      <div
-        className={`${containerClass} items-center justify-center bg-gradient-to-br from-red-900/70 via-slate-900 to-slate-950`}
-      >
-        <FileTypeIcon kind="pdf" size={18} className="text-red-200" aria-hidden="true" />
-      </div>
-    );
-  }
-
-  return (
-    <div className={containerClass}>
-      <FileTypeIcon kind={kind} size={40} className="text-slate-300" />
-    </div>
-  );
-};
+  };
 
 type ListRowProps = {
   top: number;
@@ -2994,20 +3006,19 @@ const ListRowComponent: React.FC<ListRowProps> = ({
   const playButtonAria = isActivePlaying ? "Pause audio" : "Play audio";
   const primaryActionBaseClass =
     "p-2 shrink-0 rounded-lg flex items-center justify-center transition focus:outline-none focus:ring-1 focus:ring-emerald-400";
-  const playButtonClass = `${primaryActionBaseClass} ${
-    isActivePlaying
-      ? "bg-emerald-500/80 text-slate-900 hover:bg-emerald-400"
-      : "bg-emerald-700/70 text-slate-100 hover:bg-emerald-600"
-  }`;
+  const playButtonClass = `${primaryActionBaseClass} ${isActivePlaying
+    ? "bg-emerald-500/80 text-slate-900 hover:bg-emerald-400"
+    : "bg-emerald-700/70 text-slate-100 hover:bg-emerald-600"
+    }`;
   const playPauseIcon = isActivePlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />;
   const displayName = buildDisplayName(blob);
   const folderInfo = blob.__bloomFolderPlaceholder
     ? {
-        scope: blob.__bloomFolderScope ?? "aggregated",
-        path: blob.__bloomFolderTargetPath ?? "",
-        serverUrl: blob.serverUrl ?? null,
-        isParent: Boolean(blob.__bloomFolderIsParentLink),
-      }
+      scope: blob.__bloomFolderScope ?? "aggregated",
+      path: blob.__bloomFolderTargetPath ?? "",
+      serverUrl: blob.serverUrl ?? null,
+      isParent: Boolean(blob.__bloomFolderIsParentLink),
+    }
     : null;
   const normalizedFolderPath = folderInfo
     ? (normalizeFolderPathInput(folderInfo.path ?? undefined) ?? "")
@@ -3018,10 +3029,10 @@ const ListRowComponent: React.FC<ListRowProps> = ({
       : null;
   const folderShareable = Boolean(
     folderInfo &&
-      !folderInfo.isParent &&
-      folderInfo.scope !== "private" &&
-      normalizedFolderPath !== null &&
-      folderRecord,
+    !folderInfo.isParent &&
+    folderInfo.scope !== "private" &&
+    normalizedFolderPath !== null &&
+    folderRecord,
   );
   const shareBusy = normalizedFolderPath ? folderShareBusyPath === normalizedFolderPath : false;
   const folderVisibility = folderRecord?.visibility ?? "private";
@@ -3033,10 +3044,10 @@ const ListRowComponent: React.FC<ListRowProps> = ({
   const folderShareHint: FolderShareHint | null =
     folderShareable && normalizedFolderPath
       ? {
-          path: normalizedFolderPath,
-          scope: folderShareScope,
-          serverUrl: folderInfo?.serverUrl ?? blob.serverUrl ?? null,
-        }
+        path: normalizedFolderPath,
+        scope: folderShareScope,
+        serverUrl: folderInfo?.serverUrl ?? blob.serverUrl ?? null,
+      }
       : null;
   const trackMetadata = trackMetadataProp ?? undefined;
   const canPreview = canBlobPreview(blob, detectedKind, kind);
@@ -3097,9 +3108,8 @@ const ListRowComponent: React.FC<ListRowProps> = ({
       />
       {isActiveTrack ? (
         <span
-          className={`absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-slate-900/80 text-xs ${
-            isActivePlaying ? "bg-emerald-500 text-slate-900" : "bg-slate-800 text-emerald-300"
-          }`}
+          className={`absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-slate-900/80 text-xs ${isActivePlaying ? "bg-emerald-500 text-slate-900" : "bg-slate-800 text-emerald-300"
+            }`}
           aria-hidden="true"
         >
           {isActivePlaying ? <PauseIcon size={10} /> : <PlayIcon size={10} />}
@@ -3270,18 +3280,18 @@ const ListRowComponent: React.FC<ListRowProps> = ({
 
   type DropdownItem =
     | {
-        key: string;
-        type: "separator";
-      }
+      key: string;
+      type: "separator";
+    }
     | {
-        key: string;
-        label: string;
-        icon: React.ReactNode;
-        onSelect: () => void;
-        ariaLabel?: string;
-        variant?: "destructive";
-        disabled?: boolean;
-      };
+      key: string;
+      label: string;
+      icon: React.ReactNode;
+      onSelect: () => void;
+      ariaLabel?: string;
+      variant?: "destructive";
+      disabled?: boolean;
+    };
 
   const dropdownItems: DropdownItem[] = [];
 
@@ -3461,11 +3471,10 @@ const ListRowComponent: React.FC<ListRowProps> = ({
     </div>
   );
 
-  const showButtonClass = `${primaryActionBaseClass} ${
-    isLightTheme
-      ? "bg-blue-700 text-white hover:bg-blue-600"
-      : "bg-emerald-700/70 text-slate-100 hover:bg-emerald-600"
-  }`;
+  const showButtonClass = `${primaryActionBaseClass} ${isLightTheme
+    ? "bg-blue-700 text-white hover:bg-blue-600"
+    : "bg-emerald-700/70 text-slate-100 hover:bg-emerald-600"
+    }`;
 
   const primaryAction =
     isListBlob && onOpenList ? (

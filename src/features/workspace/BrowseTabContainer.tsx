@@ -29,6 +29,7 @@ import {
 } from "../../shared/utils/blobClassification";
 import { PRIVATE_PLACEHOLDER_SHA, PRIVATE_SERVER_NAME } from "../../shared/constants/private";
 import {
+  applyAliasUpdate,
   applyFolderUpdate,
   getBlobMetadataName,
   normalizeFolderPathInput,
@@ -751,13 +752,13 @@ type FolderScope = "aggregated" | "server" | "private";
 type MoveDialogState =
   | { kind: "blob"; blob: BlossomBlob; currentPath: string | null; isPrivate: boolean }
   | {
-      kind: "folder";
-      path: string;
-      name: string;
-      currentParent: string | null;
-      scope: FolderScope;
-      isPrivate: boolean;
-    };
+    kind: "folder";
+    path: string;
+    name: string;
+    currentParent: string | null;
+    scope: FolderScope;
+    isPrivate: boolean;
+  };
 
 const folderPlaceholderSha = (scope: FolderScope, path: string, variant: "node" | "up") => {
   const encodedPath = encodeURIComponent(path || "__root__");
@@ -942,6 +943,11 @@ export type BrowseTabContainerProps = {
   restoreActiveList?: BrowseActiveListState | null;
   restoreActiveListKey?: number | null;
   onRestoreActiveList?: () => void;
+  onSelectionInfoChange?: (info: {
+    allSelected: boolean;
+    partiallySelected: boolean;
+    onSelectAll: (value: boolean) => void;
+  } | null) => void;
 };
 
 export type BrowseActiveListState =
@@ -1000,6 +1006,7 @@ export const BrowseTabContainer: React.FC<BrowseTabContainerProps> = ({
   restoreActiveList,
   restoreActiveListKey,
   onRestoreActiveList,
+  onSelectionInfoChange,
 }) => {
   const {
     aggregated,
@@ -1162,8 +1169,8 @@ export const BrowseTabContainer: React.FC<BrowseTabContainerProps> = ({
         privateLinkServiceConfigured &&
         Boolean(
           privateLinkPresence &&
-            ((blob.sha256 && privateLinkPresence.shaSet.has(blob.sha256.toLowerCase())) ||
-              (normalizedBlobUrl && privateLinkPresence.urlSet.has(normalizedBlobUrl))),
+          ((blob.sha256 && privateLinkPresence.shaSet.has(blob.sha256.toLowerCase())) ||
+            (normalizedBlobUrl && privateLinkPresence.urlSet.has(normalizedBlobUrl))),
         );
       const isPublicBlob = !blob.privateData;
       return {
@@ -2440,7 +2447,7 @@ export const BrowseTabContainer: React.FC<BrowseTabContainerProps> = ({
           try {
             const alias = getBlobMetadataName(target.blob) ?? target.blob.name ?? null;
             const extraTags = extractExtraNip94Tags(target.blob.nip94);
-            await publishNip94Metadata({
+            const { createdAt } = await publishNip94Metadata({
               ndk,
               signer,
               blob: target.blob,
@@ -2449,6 +2456,8 @@ export const BrowseTabContainer: React.FC<BrowseTabContainerProps> = ({
               folderPath: target.folderPath,
               extraTags,
             });
+            applyAliasUpdate(target.blob.serverUrl, target.blob.sha256, alias, createdAt);
+            applyFolderUpdate(target.blob.serverUrl, target.blob.sha256, target.folderPath, createdAt);
             successCount += 1;
           } catch (error) {
             failureCount += 1;
@@ -3018,6 +3027,45 @@ export const BrowseTabContainer: React.FC<BrowseTabContainerProps> = ({
     onStatusMetricsChange({ count: statusCount, size: statusSize });
   }, [onStatusMetricsChange, statusCount, statusSize]);
 
+  const selectionInfo = useMemo(() => {
+    const visibleBlobs = effectiveCurrentVisibleBlobs ?? [];
+    if (visibleBlobs.length === 0) {
+      return { allSelected: false, partiallySelected: false };
+    }
+    const selectedCount = visibleBlobs.filter(blob => selectedBlobs.has(blob.sha256)).length;
+    return {
+      allSelected: selectedCount === visibleBlobs.length,
+      partiallySelected: selectedCount > 0,
+    };
+  }, [effectiveCurrentVisibleBlobs, selectedBlobs]);
+
+  const handleSelectAll = useCallback(
+    (value: boolean) => {
+      const visibleShas = (effectiveCurrentVisibleBlobs ?? [])
+        .map(b => b.sha256)
+        .filter((sha): sha is string => Boolean(sha));
+      selectManyBlobs(visibleShas, value);
+    },
+    [effectiveCurrentVisibleBlobs, selectManyBlobs],
+  );
+
+  useEffect(() => {
+    if (active) {
+      onSelectionInfoChange?.({
+        ...selectionInfo,
+        onSelectAll: handleSelectAll,
+      });
+    }
+  }, [active, onSelectionInfoChange, selectionInfo, handleSelectAll]);
+
+  useEffect(() => {
+    return () => {
+      if (active) {
+        onSelectionInfoChange?.(null);
+      }
+    };
+  }, [active, onSelectionInfoChange]);
+
   const handleToggleBlob = useCallback(
     (sha: string) => {
       if (isPlaceholderSha(sha)) {
@@ -3347,9 +3395,8 @@ export const BrowseTabContainer: React.FC<BrowseTabContainerProps> = ({
           const itemCount = impactedEntries.length;
           const displayName = formatPrivateFolderLabel(normalizedPath);
           const message = itemCount
-            ? `Delete folder "${displayName}" and move ${
-                itemCount === 1 ? "its item" : `${itemCount} items`
-              } to Private?`
+            ? `Delete folder "${displayName}" and move ${itemCount === 1 ? "its item" : `${itemCount} items`
+            } to Private?`
             : `Delete folder "${displayName}"?`;
           const confirmed = await confirm({
             title: "Delete folder",
@@ -3598,10 +3645,10 @@ export const BrowseTabContainer: React.FC<BrowseTabContainerProps> = ({
           typeof (error as { status?: number }).status === "number"
             ? (error as { status?: number }).status
             : (() => {
-                const text = error instanceof Error ? error.message : "";
-                const match = text.match(/status\s*(\d{3})/i);
-                return match ? Number(match[1]) : undefined;
-              })();
+              const text = error instanceof Error ? error.message : "";
+              const match = text.match(/status\s*(\d{3})/i);
+              return match ? Number(match[1]) : undefined;
+            })();
         if (status === 404 || status === 500) {
           deleteHandled = true;
         } else {
@@ -4452,7 +4499,7 @@ export const BrowseTabContainer: React.FC<BrowseTabContainerProps> = ({
         const alias = getBlobMetadataName(blob) ?? blob.name ?? null;
         const folderPath = blob.folderPath ?? undefined;
 
-        await publishNip94Metadata({
+        const { createdAt } = await publishNip94Metadata({
           ndk,
           signer,
           blob: blobWithCorrectUrl,
@@ -4462,6 +4509,9 @@ export const BrowseTabContainer: React.FC<BrowseTabContainerProps> = ({
           extraTags,
           timeoutMs: 10000,
         });
+
+        applyAliasUpdate(blob.serverUrl, blob.sha256, alias, createdAt);
+        applyFolderUpdate(blob.serverUrl, blob.sha256, folderPath ?? null, createdAt);
 
         showStatusMessage("Metadata republished successfully!", "success", 3000);
       } catch (error) {

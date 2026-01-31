@@ -112,6 +112,13 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     sortDirection,
     toggleSortDirection,
   } = browseControls;
+
+  const [selectionInfo, setSelectionInfo] = useState<{
+    allSelected: boolean;
+    partiallySelected: boolean;
+    onSelectAll: (value: boolean) => void;
+  } | null>(null);
+
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (isSmallScreen && viewMode === "list") {
@@ -150,6 +157,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         showSortToggle={!isSmallScreen}
         showFilterButton={!isSmallScreen}
         variant="grouped"
+        onSelectAll={selectionInfo?.onSelectAll}
+        allSelected={selectionInfo?.allSelected}
+        partiallySelected={selectionInfo?.partiallySelected}
       />
     );
   }, [
@@ -167,6 +177,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     filterMode,
     theme,
     isSmallScreen,
+    selectionInfo,
   ]);
 
   useEffect(() => {
@@ -220,6 +231,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               restoreActiveList={browseRestoreState ?? null}
               restoreActiveListKey={browseRestoreKey ?? null}
               onRestoreActiveList={onBrowseRestoreHandled}
+              onSelectionInfoChange={setSelectionInfo}
             />
           </div>
         </div>

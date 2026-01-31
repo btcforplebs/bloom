@@ -241,7 +241,8 @@ export type FileKind =
   | "document"
   | "pdf"
   | "doc"
-  | "sheet";
+  | "sheet"
+  | "unknown";
 
 export const DownloadIcon = createIcon(
   <>
@@ -433,6 +434,7 @@ export const FileTypeIcon: React.FC<{ kind: FileKind; size?: number; className?:
       return <DocIcon size={size} className={className} />;
     case "sheet":
       return <SheetIcon size={size} className={className} />;
+    case "unknown":
     default:
       return <DocumentIcon size={size} className={className} />;
   }

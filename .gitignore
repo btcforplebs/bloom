@@ -8,6 +8,9 @@ dist/
 build/
 **/build/
 .vite/
+release/
+dist-electron/
+
 
 # Cache and debug
 coverage/

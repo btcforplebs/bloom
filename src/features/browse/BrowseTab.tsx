@@ -121,9 +121,9 @@ const ScrollingText: React.FC<ScrollingTextProps> = ({ children, className = "" 
 
   const animationStyle: MarqueeStyle | undefined = state.scroll
     ? {
-        animation: `bloom-marquee ${animationDuration}s linear infinite`,
-        "--bloom-marquee-distance": `${state.width + MARQUEE_GAP_PX}px`,
-      }
+      animation: `bloom-marquee ${animationDuration}s linear infinite`,
+      "--bloom-marquee-distance": `${state.width + MARQUEE_GAP_PX}px`,
+    }
     : undefined;
 
   return (
@@ -172,6 +172,9 @@ type BrowseControlsProps = {
   showSortToggle: boolean;
   showFilterButton: boolean;
   variant?: "default" | "grouped";
+  onSelectAll?: (value: boolean) => void;
+  allSelected?: boolean;
+  partiallySelected?: boolean;
 };
 
 export const BrowseControls: React.FC<BrowseControlsProps> = ({
@@ -198,7 +201,18 @@ export const BrowseControls: React.FC<BrowseControlsProps> = ({
   showSortToggle,
   showFilterButton = true,
   variant = "default",
+  onSelectAll,
+  allSelected = false,
+  partiallySelected = false,
 }) => {
+  const selectAllRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = partiallySelected && !allSelected;
+    }
+  }, [partiallySelected, allSelected]);
+
   const isLightTheme = theme === "light";
   const menuContainerClass = isLightTheme
     ? "absolute right-0 top-full z-50 mt-2 w-72 rounded-xl border border-slate-300 bg-white text-slate-700 shadow-xl"
@@ -210,20 +224,16 @@ export const BrowseControls: React.FC<BrowseControlsProps> = ({
   const helperTextClass = isLightTheme ? "text-xs text-slate-500" : "text-xs text-slate-400";
   const radioLabelClass = (isActive: boolean) =>
     isLightTheme
-      ? `flex items-center gap-2 rounded-lg px-2 py-2 text-sm transition ${
-          isActive ? "bg-emerald-100 text-emerald-700" : "text-slate-700 hover:bg-slate-100"
-        }`
-      : `flex items-center gap-2 rounded-lg px-2 py-2 text-sm transition ${
-          isActive ? "bg-emerald-500/15 text-emerald-200" : "text-slate-100 hover:bg-slate-800/70"
-        }`;
+      ? `flex items-center gap-2 rounded-lg px-2 py-2 text-sm transition ${isActive ? "bg-emerald-100 text-emerald-700" : "text-slate-700 hover:bg-slate-100"
+      }`
+      : `flex items-center gap-2 rounded-lg px-2 py-2 text-sm transition ${isActive ? "bg-emerald-500/15 text-emerald-200" : "text-slate-100 hover:bg-slate-800/70"
+      }`;
   const typeOptionClass = (isActive: boolean) =>
     isLightTheme
-      ? `flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm transition focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 ${
-          isActive ? "bg-emerald-100 text-emerald-700" : "text-slate-700 hover:bg-slate-100"
-        }`
-      : `flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm transition focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/80 ${
-          isActive ? "bg-emerald-500/15 text-emerald-200" : "text-slate-100 hover:bg-slate-800/70"
-        }`;
+      ? `flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm transition focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 ${isActive ? "bg-emerald-100 text-emerald-700" : "text-slate-700 hover:bg-slate-100"
+      }`
+      : `flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm transition focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/80 ${isActive ? "bg-emerald-500/15 text-emerald-200" : "text-slate-100 hover:bg-slate-800/70"
+      }`;
   const typeIconClass = (isActive: boolean) =>
     isActive
       ? isLightTheme
@@ -235,12 +245,10 @@ export const BrowseControls: React.FC<BrowseControlsProps> = ({
   const dividerClass = isLightTheme ? "border-t border-slate-200" : "border-t border-slate-800/70";
   const hasNonDefaultFilters = filterMode !== "all" || sharingFilter !== "all" || onlyPrivateLinks;
   const clearFiltersClass = isLightTheme
-    ? `w-full rounded-lg px-3 py-2 text-left text-sm text-slate-700 transition focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 ${
-        hasNonDefaultFilters ? "hover:text-emerald-600" : "cursor-default"
-      }`
-    : `w-full rounded-lg px-3 py-2 text-left text-sm text-slate-100 transition focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/80 ${
-        hasNonDefaultFilters ? "hover:text-emerald-300" : "cursor-default"
-      }`;
+    ? `w-full rounded-lg px-3 py-2 text-left text-sm text-slate-700 transition focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 ${hasNonDefaultFilters ? "hover:text-emerald-600" : "cursor-default"
+    }`
+    : `w-full rounded-lg px-3 py-2 text-left text-sm text-slate-100 transition focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/80 ${hasNonDefaultFilters ? "hover:text-emerald-300" : "cursor-default"
+    }`;
   const clearIconClass = hasNonDefaultFilters
     ? "h-4 w-4 text-emerald-600 dark:text-emerald-300"
     : "h-4 w-4 text-slate-700 dark:text-slate-100";
@@ -368,6 +376,20 @@ export const BrowseControls: React.FC<BrowseControlsProps> = ({
 
     const groupedControls: React.ReactNode[] = [];
 
+    if (onSelectAll) {
+      groupedControls.push(
+        <div key="select-all" className={buttonClass("default", "icon")} title="Select all visible">
+          <input
+            ref={selectAllRef}
+            type="checkbox"
+            checked={allSelected}
+            onChange={e => onSelectAll(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
+          />
+        </div>,
+      );
+    }
+
     if (showViewToggle) {
       groupedControls.push(
         <button
@@ -444,6 +466,25 @@ export const BrowseControls: React.FC<BrowseControlsProps> = ({
   const controls: React.ReactNode[] = [];
   const buttonBaseClass = CONTROL_BUTTON_BASE;
 
+  if (onSelectAll) {
+    controls.push(
+      <label
+        key="select-all"
+        className={`${buttonBaseClass} ${buttonDefaultClass} cursor-pointer`}
+        title="Select all visible"
+      >
+        <input
+          ref={selectAllRef}
+          type="checkbox"
+          checked={allSelected}
+          onChange={e => onSelectAll(e.target.checked)}
+          className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+        />
+        <span className="sr-only">Select all visible</span>
+      </label>,
+    );
+  }
+
   if (showViewToggle) {
     controls.push(
       <button
@@ -490,13 +531,12 @@ export const BrowseControls: React.FC<BrowseControlsProps> = ({
           aria-haspopup="dialog"
           aria-expanded={isFilterMenuOpen}
           title={filterButtonLabel}
-          className={`${buttonBaseClass} ${
-            disabled
+          className={`${buttonBaseClass} ${disabled
               ? buttonDisabledClass
               : filterButtonActive
                 ? buttonActiveClass
                 : buttonDefaultClass
-          }`}
+            }`}
         >
           <FilterIcon size={18} />
           <span className="sr-only">{filterButtonAriaLabel}</span>
@@ -566,17 +606,15 @@ export const AudioPlayerCard: React.FC<AudioPlayerCardProps> = ({
   const progressLabelWidth = isDocked ? "w-12" : "w-10";
 
   const buttonBaseClass = (disabled: boolean) =>
-    `flex items-center justify-center transition focus:outline-none focus:ring-1 focus:ring-emerald-400 rounded-lg h-10 w-10 ${
-      disabled
-        ? "bg-slate-800/50 text-slate-500 cursor-not-allowed"
-        : "bg-slate-800 hover:bg-slate-700 text-slate-200"
+    `flex items-center justify-center transition focus:outline-none focus:ring-1 focus:ring-emerald-400 rounded-lg h-10 w-10 ${disabled
+      ? "bg-slate-800/50 text-slate-500 cursor-not-allowed"
+      : "bg-slate-800 hover:bg-slate-700 text-slate-200"
     }`;
 
-  const playButtonClass = `flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-emerald-400 rounded-full h-12 w-12 ${
-    audio.status === "playing"
+  const playButtonClass = `flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-emerald-400 rounded-full h-12 w-12 ${audio.status === "playing"
       ? "bg-emerald-500 text-slate-900 hover:bg-emerald-400"
       : "bg-slate-100 text-slate-900 hover:bg-slate-200"
-  }`;
+    }`;
 
   const renderControls = (layout: "floating" | "docked", options?: { bare?: boolean }) => {
     const containerClass =
@@ -780,11 +818,10 @@ export const AudioPlayerCard: React.FC<AudioPlayerCardProps> = ({
                 type="button"
                 onClick={audio.next}
                 disabled={!audio.hasNext}
-                className={`flex items-center justify-center rounded-lg transition focus:outline-none focus:ring-1 focus:ring-emerald-400 ${
-                  !audio.hasNext
+                className={`flex items-center justify-center rounded-lg transition focus:outline-none focus:ring-1 focus:ring-emerald-400 ${!audio.hasNext
                     ? "h-9 w-9 bg-slate-800/50 text-slate-500 cursor-not-allowed"
                     : "h-9 w-9 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                }`}
+                  }`}
                 aria-label="Play next track"
               >
                 <NextIcon size={18} />

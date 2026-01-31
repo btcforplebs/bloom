@@ -32,6 +32,7 @@ export type TransferContentProps = {
   syncedServerCount?: number;
   syncedServerTotal?: number;
   fullySyncedServerUrls?: Set<string>;
+  syncStatus?: { state: "idle" | "syncing" | "synced" | "error"; progress: number };
 };
 
 export const TransferContent: React.FC<TransferContentProps> = ({
@@ -56,6 +57,7 @@ export const TransferContent: React.FC<TransferContentProps> = ({
   syncedServerCount = 0,
   syncedServerTotal = 0,
   fullySyncedServerUrls = new Set<string>(),
+  syncStatus,
 }) => {
   const serverNameMap = React.useMemo(
     () => new Map(localServers.map(server => [server.url, server.name])),
@@ -190,28 +192,47 @@ export const TransferContent: React.FC<TransferContentProps> = ({
     }
     return null;
   }, [onResetTransfer, transferPhase, transferTargetNames, transferTotals]);
+  const isSyncActive = syncStatus && syncStatus.state !== "idle";
   const activityTitle =
     transferPhase === "transferring"
       ? "Transfer progress"
       : transferPhase === "completed"
         ? "Transfer summary"
-        : "Transfer activity";
+        : isSyncActive
+          ? "Sync progress"
+          : "Transfer activity";
   const activityCard =
     transferActivity.length > 0 ? (
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-sm font-semibold text-slate-100">{activityTitle}</div>
-          {transferPhase !== "idle" ? (
+          {transferPhase !== "idle" || isSyncActive ? (
             <div className="text-xs text-slate-400">
-              {transferTotals.completed} completed · {transferTotals.pending} in progress ·{" "}
-              {transferTotals.errors} errors
+              {transferPhase !== "idle" ? (
+                <>
+                  {transferTotals.completed} completed · {transferTotals.pending} in progress ·{" "}
+                  {transferTotals.errors} errors
+                </>
+              ) : syncStatus ? (
+                <>
+                  {syncStatus.state === "syncing" ? "Synchronizing…" : "Sync idle"}
+                  {syncStatus.progress > 0 && ` · ${Math.round(syncStatus.progress * 100)}%`}
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>
-        {transferPhase !== "idle" && transferTotals.totalBytes > 0 ? (
+        {(transferPhase !== "idle" && transferTotals.totalBytes > 0) ||
+          (isSyncActive && syncStatus.progress > 0) ? (
           <div className="text-xs text-slate-500">
-            {prettyBytes(transferTotals.transferredBytes)} /{" "}
-            {prettyBytes(transferTotals.totalBytes)} copied
+            {transferPhase !== "idle" ? (
+              <>
+                {prettyBytes(transferTotals.transferredBytes)} /{" "}
+                {prettyBytes(transferTotals.totalBytes)} copied
+              </>
+            ) : (
+              <>Syncing files between servers…</>
+            )}
           </div>
         ) : null}
         <div className="space-y-3">
@@ -221,7 +242,14 @@ export const TransferContent: React.FC<TransferContentProps> = ({
             return (
               <div key={item.id} className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-200">
-                  <span className="truncate font-medium">{item.fileName}</span>
+                  <div className="flex min-w-0 items-center gap-2 font-medium">
+                    {item.kind === "sync" && (
+                      <span className="shrink-0 rounded bg-emerald-500/10 px-1 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                        Sync
+                      </span>
+                    )}
+                    <span className="truncate">{item.fileName}</span>
+                  </div>
                   <span className="text-xs text-slate-500">{label}</span>
                 </div>
                 {item.status === "uploading" && (
@@ -256,9 +284,22 @@ export const TransferContent: React.FC<TransferContentProps> = ({
     ) : null;
   const selectionSummary =
     selectedBlobItems.length === 0 ? (
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 text-sm text-slate-400">
-        Choose one or more files in Browse, then return here to send them to another server.
-      </div>
+      syncStatus && syncStatus.state !== "idle" ? (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 text-sm text-emerald-200">
+          <div className="flex items-center gap-2 font-semibold">
+            <div className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+            <span>Sync in progress</span>
+          </div>
+          <p className="mt-1 text-xs text-emerald-100/70">
+            Bloom is synchronizing files between your linked media servers. Sync activity is shown
+            below.
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 text-sm text-slate-400">
+          Choose one or more files in Browse, then return here to send them to another server.
+        </div>
+      )
     ) : (
       <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-2 text-sm text-slate-200">
         <div className="flex flex-wrap gap-4 text-slate-200">
@@ -275,13 +316,12 @@ export const TransferContent: React.FC<TransferContentProps> = ({
         </div>
         {selectedBlobItems.length > 0 && syncedServerTotal > 1 && (
           <div
-            className={`text-xs ${
-              syncedServerCount === syncedServerTotal
-                ? "text-emerald-300"
-                : syncedServerCount === 0
-                  ? "text-amber-300"
-                  : "text-slate-400"
-            }`}
+            className={`text-xs ${syncedServerCount === syncedServerTotal
+              ? "text-emerald-300"
+              : syncedServerCount === 0
+                ? "text-amber-300"
+                : "text-slate-400"
+              }`}
           >
             {syncedServerCount === syncedServerTotal
               ? "Synced across all destination servers."
@@ -352,11 +392,10 @@ export const TransferContent: React.FC<TransferContentProps> = ({
                   return (
                     <label
                       key={server.url}
-                      className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-3 transition ${
-                        isChecked
-                          ? "border-emerald-500 bg-emerald-500/10 text-emerald-200"
-                          : "border-slate-800 bg-slate-900/80 hover:border-slate-700"
-                      } ${disabled ? "opacity-60 cursor-not-allowed" : ""}`}
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-3 transition ${isChecked
+                        ? "border-emerald-500 bg-emerald-500/10 text-emerald-200"
+                        : "border-slate-800 bg-slate-900/80 hover:border-slate-700"
+                        } ${disabled ? "opacity-60 cursor-not-allowed" : ""}`}
                       aria-disabled={disabled}
                     >
                       <div className="min-w-0">
@@ -388,11 +427,10 @@ export const TransferContent: React.FC<TransferContentProps> = ({
             <button
               onClick={handleStartTransfer}
               disabled={disableTransferAction}
-              className={`px-4 py-2 rounded-xl text-sm font-medium transition ${
-                disableTransferAction
-                  ? "cursor-not-allowed border border-slate-800 bg-slate-900/60 text-slate-500"
-                  : "border border-emerald-500 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
-              }`}
+              className={`px-4 py-2 rounded-xl text-sm font-medium transition ${disableTransferAction
+                ? "cursor-not-allowed border border-slate-800 bg-slate-900/60 text-slate-500"
+                : "border border-emerald-500 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                }`}
             >
               {transferBusy ? "Transferring…" : "Start Transfer"}
             </button>

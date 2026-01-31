@@ -40,6 +40,7 @@ export type MainNavigationProps = {
   navTabs: NavigationTab[];
   onBreadcrumbHome: () => void;
   theme: "dark" | "light";
+  isSyncActive: boolean;
 };
 
 const SEARCH_SYNTAX_SECTIONS: SearchSyntaxSection[] = [
@@ -119,6 +120,7 @@ export const MainNavigation = memo(function MainNavigation({
   navTabs,
   onBreadcrumbHome,
   theme,
+  isSyncActive,
 }: MainNavigationProps) {
   const assignSearchInputRef = (node: HTMLInputElement | null) => {
     searchInputRef.current = node;
@@ -171,10 +173,10 @@ export const MainNavigation = memo(function MainNavigation({
       return null;
     }
     const isTransferView = tab === "transfer";
-    const showTransfer = isUploadTab && selectedCount > 0;
+    const showTransfer = isUploadTab && (selectedCount > 0 || isSyncActive);
     const isActive = tab === item.id || (isUploadTab && (isTransferView || showTransfer));
     const IconComponent = showTransfer ? TransferIcon : item.icon;
-    const label = showTransfer ? "Transfer" : item.label;
+    const label = selectedCount > 0 ? "Transfer" : isSyncActive ? "Syncing" : item.label;
     const hideLabelOnMobile = isUploadTab;
     const nextTab: TabId = showTransfer ? "transfer" : item.id;
     return (

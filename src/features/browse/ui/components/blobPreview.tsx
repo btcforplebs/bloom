@@ -84,8 +84,8 @@ export const PreviewDialog: React.FC<{
     directLinks,
     baseUrl,
   } = target;
-  const derivedKind: FileKind =
-    (target.kind as FileKind | undefined) ?? decideFileKind(blob, undefined);
+  const derivedKind: FileKind | "unknown" =
+    (target.kind as FileKind | "unknown" | undefined) ?? decideFileKind(blob, undefined);
   const blurhash = extractBlurhash(blob);
   const sizeLabel = typeof blob.size === "number" ? prettyBytes(blob.size) : null;
   const updatedLabel = typeof blob.uploaded === "number" ? prettyDate(blob.uploaded) : null;
@@ -289,646 +289,702 @@ export const BlobPreview: React.FC<{
   blurhash,
   blob,
 }) => {
-  const privateMeta = blob?.privateData?.metadata;
-  const privateEncryption = blob?.privateData?.encryption;
-  const isPrivate = Boolean(privateEncryption);
-  const effectiveName = privateMeta?.name ?? name;
-  const effectiveType = privateMeta?.type ?? type;
-  const previewKey = `${serverType}|${sha}|${requiresAuth ? "auth" : "anon"}|${url}|${isPrivate ? "private" : "public"}`;
-  const initialCachedSrc = getCachedPreviewSrc(previewKey);
+    const privateMeta = blob?.privateData?.metadata;
+    const privateEncryption = blob?.privateData?.encryption;
+    const isPrivate = Boolean(privateEncryption);
+    const effectiveName = privateMeta?.name ?? name;
+    const effectiveType = privateMeta?.type ?? type;
+    const previewKey = `${serverType}|${sha}|${requiresAuth ? "auth" : "anon"}|${url}|${isPrivate ? "private" : "public"}`;
+    const initialCachedSrc = getCachedPreviewSrc(previewKey);
 
-  const [src, setSrc] = useState<string | null>(initialCachedSrc);
-  const [failed, setFailed] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [previewType, setPreviewType] = useState<
-    "image" | "video" | "text" | "pdf" | "doc" | "unknown"
-  >(() => {
-    if (isPreviewableTextType({ mime: effectiveType, name: effectiveName, url })) return "text";
-    if (isPdfType(effectiveType, effectiveName || url)) return "pdf";
-    if (isDocType(effectiveType, effectiveName || url)) return "doc";
-    return inferKind(effectiveType, effectiveName || url) ?? "unknown";
-  });
-  const [isReady, setIsReady] = useState(Boolean(initialCachedSrc));
-  const [textPreview, setTextPreview] = useState<{ content: string; truncated: boolean } | null>(
-    null,
-  );
-  const objectUrlRef = useRef<string | null>(initialCachedSrc ?? null);
-  const lastLoadedKeyRef = useRef<string | null>(initialCachedSrc ? previewKey : null);
-  const lastFailureKeyRef = useRef<string | null>(null);
-  const activeRequestRef = useRef<{ key: string; controller: AbortController } | null>(null);
-  const [observeTarget, isVisible] = useInViewport<HTMLDivElement>({ rootMargin: "400px" });
-  const hasReportedVisibilityRef = useRef(false);
+    const [src, setSrc] = useState<string | null>(initialCachedSrc);
+    const [failed, setFailed] = useState(false);
+    const [loading, setLoading] = useState(false);
+    const [previewType, setPreviewType] = useState<
+      "image" | "video" | "text" | "pdf" | "doc" | "unknown"
+    >(() => {
+      if (isPreviewableTextType({ mime: effectiveType, name: effectiveName, url })) return "text";
+      if (isPdfType(effectiveType, effectiveName || url)) return "pdf";
+      if (isDocType(effectiveType, effectiveName || url)) return "doc";
+      return inferKind(effectiveType, effectiveName || url) ?? "unknown";
+    });
+    const [isReady, setIsReady] = useState(Boolean(initialCachedSrc));
+    const [textPreview, setTextPreview] = useState<{ content: string; truncated: boolean } | null>(
+      null,
+    );
+    const [resolvedMimeType, setResolvedMimeType] = useState<string | null>(null);
+    const objectUrlRef = useRef<string | null>(initialCachedSrc ?? null);
+    const lastLoadedKeyRef = useRef<string | null>(initialCachedSrc ? previewKey : null);
+    const lastFailureKeyRef = useRef<string | null>(null);
+    const activeRequestRef = useRef<{ key: string; controller: AbortController } | null>(null);
+    const [observeTarget, isVisible] = useInViewport<HTMLDivElement>({ rootMargin: "400px" });
+    const hasReportedVisibilityRef = useRef(false);
 
-  const detectRef = useRef(onDetect);
-  useEffect(() => {
-    detectRef.current = onDetect;
-  }, [onDetect]);
+    const detectRef = useRef(onDetect);
+    useEffect(() => {
+      detectRef.current = onDetect;
+    }, [onDetect]);
 
-  const fallbackIconKind = useMemo<FileKind>(() => {
-    if (
-      previewType === "image" ||
-      previewType === "video" ||
-      previewType === "pdf" ||
-      previewType === "doc"
-    ) {
-      return previewType;
-    }
-    if (isMusicType(effectiveType, effectiveName, url)) return "music";
-    if (isSheetType(effectiveType, effectiveName || url)) return "sheet";
-    if (isDocType(effectiveType, effectiveName || url)) return "doc";
-    if (isPdfType(effectiveType, effectiveName || url)) return "pdf";
-    if (isPreviewableTextType({ mime: effectiveType, name: effectiveName, url })) return "document";
-    return "document";
-  }, [previewType, effectiveType, effectiveName, url]);
-
-  const {
-    preferences: { theme },
-  } = useUserPreferences();
-  const isLightTheme = theme === "light";
-
-  const releaseObjectUrl = useCallback(() => {
-    if (objectUrlRef.current) {
-      const cached = previewSrcCache.get(previewKey);
-      if (!cached || cached.url !== objectUrlRef.current) {
-        try {
-          URL.revokeObjectURL(objectUrlRef.current);
-        } catch (error) {
-          // ignore revoke failures
-        }
+    const fallbackIconKind = useMemo<FileKind>(() => {
+      if (
+        previewType === "image" ||
+        previewType === "video" ||
+        previewType === "pdf" ||
+        previewType === "doc"
+      ) {
+        return previewType;
       }
-      objectUrlRef.current = null;
-    }
-  }, [previewKey]);
+      if (isMusicType(effectiveType, effectiveName, url)) return "music";
+      if (isSheetType(effectiveType, effectiveName || url)) return "sheet";
+      if (isDocType(effectiveType, effectiveName || url)) return "doc";
+      if (isPdfType(effectiveType, effectiveName || url)) return "pdf";
+      if (isPreviewableTextType({ mime: effectiveType, name: effectiveName, url })) return "document";
+      return "document";
+    }, [previewType, effectiveType, effectiveName, url]);
 
-  const cacheServerHint = useMemo(() => {
-    if (serverUrl) return serverUrl.replace(/\/+$/, "");
-    try {
-      const parsed = new URL(url);
-      return `${parsed.protocol}//${parsed.host}`;
-    } catch (error) {
-      return undefined;
-    }
-  }, [serverUrl, url]);
+    const {
+      preferences: { theme },
+    } = useUserPreferences();
+    const isLightTheme = theme === "light";
 
-  const metaSuggestsText = useMemo(
-    () => isPreviewableTextType({ mime: effectiveType, name: effectiveName, url }),
-    [effectiveType, effectiveName, url],
-  );
+    const releaseObjectUrl = useCallback(() => {
+      if (objectUrlRef.current) {
+        const cached = previewSrcCache.get(previewKey);
+        if (!cached || cached.url !== objectUrlRef.current) {
+          try {
+            URL.revokeObjectURL(objectUrlRef.current);
+          } catch (error) {
+            // ignore revoke failures
+          }
+        }
+        objectUrlRef.current = null;
+      }
+    }, [previewKey]);
 
-  useEffect(() => {
-    return () => {
-      releaseObjectUrl();
-    };
-  }, [releaseObjectUrl]);
+    const cacheServerHint = useMemo(() => {
+      if (serverUrl) return serverUrl.replace(/\/+$/, "");
+      try {
+        const parsed = new URL(url);
+        return `${parsed.protocol}//${parsed.host}`;
+      } catch (error) {
+        return undefined;
+      }
+    }, [serverUrl, url]);
 
-  useEffect(() => {
-    if (isPreviewableTextType({ mime: effectiveType, name: effectiveName, url })) {
-      setPreviewType("text");
-    } else if (isPdfType(effectiveType, effectiveName || url)) {
-      setPreviewType("pdf");
-    } else if (isDocType(effectiveType, effectiveName || url)) {
-      setPreviewType("doc");
-    } else {
-      setPreviewType(inferKind(effectiveType, effectiveName || url) ?? "unknown");
-    }
-  }, [effectiveType, url, effectiveName]);
+    const metaSuggestsText = useMemo(
+      () => isPreviewableTextType({ mime: effectiveType, name: effectiveName, url }),
+      [effectiveType, effectiveName, url],
+    );
 
-  useEffect(() => {
-    if (!previewKey) return;
+    useEffect(() => {
+      return () => {
+        releaseObjectUrl();
+      };
+    }, [releaseObjectUrl]);
 
-    if (lastLoadedKeyRef.current === previewKey && src) {
-      setFailed(false);
-      setLoading(false);
-      setIsReady(true);
-      return;
-    }
+    useEffect(() => {
+      if (isPreviewableTextType({ mime: effectiveType, name: effectiveName, url })) {
+        setPreviewType("text");
+      } else if (isPdfType(effectiveType, effectiveName || url)) {
+        setPreviewType("pdf");
+      } else if (isDocType(effectiveType, effectiveName || url)) {
+        setPreviewType("doc");
+      } else {
+        setPreviewType(inferKind(effectiveType, effectiveName || url) ?? "unknown");
+      }
+    }, [effectiveType, url, effectiveName]);
 
-    if (lastFailureKeyRef.current === previewKey) {
-      return;
-    }
+    useEffect(() => {
+      if (!previewKey) return;
 
-    const cachedSrc = getCachedPreviewSrc(previewKey);
-    if (cachedSrc) {
-      lastLoadedKeyRef.current = previewKey;
-      setSrc(cachedSrc);
-      objectUrlRef.current = cachedSrc;
-      setFailed(false);
-      setLoading(false);
-      setIsReady(true);
-      if (previewType === "image") detectRef.current?.(sha, "image");
-      if (previewType === "video") detectRef.current?.(sha, "video");
-      return;
-    }
-
-    if (requiresAuth && !signTemplate) {
-      lastFailureKeyRef.current = previewKey;
-      setFailed(true);
-      setLoading(false);
-      setIsReady(false);
-      return;
-    }
-
-    const existingRequest = activeRequestRef.current;
-    if (existingRequest) {
-      if (existingRequest.key === previewKey) {
+      if (lastLoadedKeyRef.current === previewKey && src) {
+        setFailed(false);
+        setLoading(false);
+        setIsReady(true);
         return;
       }
-      existingRequest.controller.abort();
-      activeRequestRef.current = null;
-    }
 
-    const controller = new AbortController();
-    activeRequestRef.current = { key: previewKey, controller };
-    let cancelled = false;
+      if (lastFailureKeyRef.current === previewKey) {
+        return;
+      }
 
-    setFailed(false);
-    setLoading(true);
-    setIsReady(Boolean(src));
-    setTextPreview(null);
+      const cachedSrc = getCachedPreviewSrc(previewKey);
+      if (cachedSrc) {
+        lastLoadedKeyRef.current = previewKey;
+        setSrc(cachedSrc);
+        objectUrlRef.current = cachedSrc;
+        setFailed(false);
+        setLoading(false);
+        setIsReady(true);
+        if (previewType === "image") detectRef.current?.(sha, "image");
+        if (previewType === "video") detectRef.current?.(sha, "video");
+        return;
+      }
 
-    const finalizeRequest = () => {
-      if (activeRequestRef.current?.controller === controller) {
+      if (requiresAuth && !signTemplate) {
+        lastFailureKeyRef.current = previewKey;
+        setFailed(true);
+        setLoading(false);
+        setIsReady(false);
+        return;
+      }
+
+      const existingRequest = activeRequestRef.current;
+      if (existingRequest) {
+        if (existingRequest.key === previewKey) {
+          return;
+        }
+        existingRequest.controller.abort();
         activeRequestRef.current = null;
       }
-    };
 
-    const assignObjectUrl = (blobData: Blob) => {
-      if (cancelled) return;
-      clearCachedPreviewSrc(previewKey);
-      releaseObjectUrl();
-      const objectUrl = URL.createObjectURL(blobData);
-      objectUrlRef.current = objectUrl;
-      setCachedPreviewSrc(previewKey, objectUrl);
-      lastLoadedKeyRef.current = previewKey;
-      lastFailureKeyRef.current = null;
-      setSrc(objectUrl);
-      setIsReady(true);
-      const resolvedType = blobData.type || effectiveType || privateMeta?.type;
-      if (resolvedType === "application/pdf" || isPdfType(resolvedType, effectiveName ?? url)) {
-        setPreviewType(previous => (previous === "pdf" ? previous : "pdf"));
-      } else if (isDocType(resolvedType, effectiveName ?? url)) {
-        setPreviewType(previous => (previous === "doc" ? previous : "doc"));
-      } else if (resolvedType?.startsWith("image/") && previewType !== "image") {
-        setPreviewType("image");
-      } else if (resolvedType?.startsWith("video/") && previewType !== "video") {
-        setPreviewType("video");
-      }
-    };
+      const controller = new AbortController();
+      activeRequestRef.current = { key: previewKey, controller };
+      let cancelled = false;
 
-    const showTextPreview = async (blobData: Blob, mimeHint?: string | null) => {
-      const normalizedMime = mimeHint ?? blobData.type ?? effectiveType;
-      const shouldRenderText =
-        isPreviewableTextType({ mime: normalizedMime, name: effectiveName, url }) ||
-        (!normalizedMime && isPreviewableTextType({ name: effectiveName, url })) ||
-        metaSuggestsText;
-      if (!shouldRenderText) return false;
-      try {
-        const preview = await buildTextPreview(blobData);
-        if (cancelled) return true;
+      setFailed(false);
+      setLoading(true);
+      setIsReady(Boolean(src));
+      setTextPreview(null);
+
+      const finalizeRequest = () => {
+        if (activeRequestRef.current?.controller === controller) {
+          activeRequestRef.current = null;
+        }
+      };
+
+      const assignObjectUrl = (blobData: Blob) => {
+        if (cancelled) return;
         clearCachedPreviewSrc(previewKey);
         releaseObjectUrl();
-        setSrc(null);
-        setTextPreview(preview);
-        setIsReady(true);
+        const objectUrl = URL.createObjectURL(blobData);
+        objectUrlRef.current = objectUrl;
+        setCachedPreviewSrc(previewKey, objectUrl);
         lastLoadedKeyRef.current = previewKey;
         lastFailureKeyRef.current = null;
-        return true;
-      } catch (error) {
-        return false;
-      }
-    };
-
-    const load = async () => {
-      try {
-        if (previewType === "pdf" || previewType === "doc") {
-          setLoading(false);
-          finalizeRequest();
-          return;
+        setSrc(objectUrl);
+        setIsReady(true);
+        const resolvedType = blobData.type || effectiveType || privateMeta?.type;
+        if (resolvedType === "application/pdf" || isPdfType(resolvedType, effectiveName ?? url)) {
+          setPreviewType(previous => (previous === "pdf" ? previous : "pdf"));
+        } else if (isDocType(resolvedType, effectiveName ?? url)) {
+          setPreviewType(previous => (previous === "doc" ? previous : "doc"));
+        } else if (resolvedType?.startsWith("image/") && previewType !== "image") {
+          setPreviewType("image");
+        } else if (resolvedType?.startsWith("video/") && previewType !== "video") {
+          setPreviewType("video");
         }
-        const allowPersistentCache = !isPrivate && !metaSuggestsText;
-        const cachedBlob = allowPersistentCache
-          ? await getCachedPreviewBlob(cacheServerHint, sha)
-          : null;
-        if (cancelled) return;
-        if (cachedBlob) {
-          assignObjectUrl(cachedBlob);
-          setLoading(false);
-          finalizeRequest();
-          return;
-        }
+      };
 
-        if (!isPrivate && previewType === "video" && url && !requiresAuth) {
-          setSrc(url);
-          setLoading(false);
+      const showTextPreview = async (blobData: Blob, mimeHint?: string | null) => {
+        const normalizedMime = mimeHint ?? blobData.type ?? effectiveType;
+        const shouldRenderText =
+          isPreviewableTextType({ mime: normalizedMime, name: effectiveName, url }) ||
+          (!normalizedMime && isPreviewableTextType({ name: effectiveName, url })) ||
+          metaSuggestsText;
+        if (!shouldRenderText) return false;
+        try {
+          const preview = await buildTextPreview(blobData);
+          if (cancelled) return true;
+          clearCachedPreviewSrc(previewKey);
+          releaseObjectUrl();
+          setSrc(null);
+          setTextPreview(preview);
           setIsReady(true);
-          finalizeRequest();
-          return;
+          lastLoadedKeyRef.current = previewKey;
+          lastFailureKeyRef.current = null;
+          return true;
+        } catch (error) {
+          return false;
         }
+      };
 
-        const headers: Record<string, string> = {};
-        if (requiresAuth && signTemplate) {
-          const parsed = new URL(url, window.location.href);
-          headers.Authorization = await buildAuthorizationHeader(signTemplate, "get", {
-            hash: sha,
-            serverUrl: `${parsed.protocol}//${parsed.host}`,
-            urlPath: `${parsed.pathname}${parsed.search}`,
-            expiresInSeconds: 120,
-          });
-        }
-
-        const response = await fetch(url, {
-          method: "GET",
-          headers,
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          if (!controller.signal.aborted) {
-            clearCachedPreviewSrc(previewKey);
-            lastFailureKeyRef.current = previewKey;
-            setFailed(true);
-            setIsReady(false);
+      const load = async () => {
+        try {
+          if (previewType === "pdf" || previewType === "doc") {
+            setLoading(false);
+            finalizeRequest();
+            return;
           }
-          return;
-        }
-
-        const mimeHint = response.headers.get("content-type");
-
-        if (isPrivate && privateEncryption) {
-          const encryptedBuffer = await response.arrayBuffer();
+          const allowPersistentCache = !isPrivate && !metaSuggestsText;
+          const cachedBlob = allowPersistentCache
+            ? await getCachedPreviewBlob(cacheServerHint, sha)
+            : null;
           if (cancelled) return;
-          try {
-            if (privateEncryption.algorithm !== "AES-GCM") {
-              throw new Error(`Unsupported encryption algorithm: ${privateEncryption.algorithm}`);
-            }
-            const decryptedBuffer = await decryptPrivateBlob(encryptedBuffer, {
-              algorithm: "AES-GCM",
-              key: privateEncryption.key,
-              iv: privateEncryption.iv,
-              originalName: privateMeta?.name,
-              originalType: privateMeta?.type,
-              originalSize: privateMeta?.size,
-            });
-            const mimeType = effectiveType || mimeHint || "application/octet-stream";
-            const decryptedBlob = new Blob([decryptedBuffer], { type: mimeType });
-            if (await showTextPreview(decryptedBlob, mimeType)) {
-              setLoading(false);
-              finalizeRequest();
-              return;
-            }
-            assignObjectUrl(decryptedBlob);
-            const inferred =
-              inferKind(effectiveType ?? mimeType, effectiveName ?? url) ??
-              inferKind(mimeType, effectiveName ?? url);
-            if (inferred && inferred !== previewType) {
-              if (inferred === "image" || inferred === "video") {
-                setPreviewType(inferred);
+          if (cachedBlob) {
+            assignObjectUrl(cachedBlob);
+            setLoading(false);
+            finalizeRequest();
+            return;
+          }
+
+          // For public videos without extensions, do a HEAD request first to detect MIME type
+          const hasExtension = /\.(mp4|m4v|mov|webm|mkv|avi|hevc|mpe?g|ogv|3gp|3g2|ts|m2ts)(?:[?#]|$)/i.test(url);
+          if (!isPrivate && url && !requiresAuth) {
+            if (previewType === "video" || (!hasExtension && previewType === "unknown")) {
+              // Try HEAD request to detect video MIME type for extensionless URLs
+              if (!hasExtension) {
+                try {
+                  const headResponse = await fetch(url, {
+                    method: "HEAD",
+                    signal: controller.signal,
+                  });
+                  if (headResponse.ok) {
+                    const contentType = headResponse.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+                    if (contentType?.startsWith("video/")) {
+                      setResolvedMimeType(contentType);
+                      setPreviewType("video");
+                      setSrc(url);
+                      setLoading(false);
+                      setIsReady(true);
+                      finalizeRequest();
+                      return;
+                    } else if (contentType?.startsWith("image/")) {
+                      setResolvedMimeType(contentType);
+                      setPreviewType("image");
+                      // Continue to regular image loading flow
+                    } else if (contentType === "application/octet-stream" || !contentType) {
+                      // Server doesn't provide useful MIME type, probe file signature
+                      try {
+                        const probeResponse = await fetch(url, {
+                          method: "GET",
+                          headers: { Range: "bytes=0-31" },
+                          signal: controller.signal,
+                        });
+                        if (probeResponse.ok || probeResponse.status === 206) {
+                          const probeBytes = new Uint8Array(await probeResponse.arrayBuffer());
+                          const detectedMime = detectVideoMimeFromSignature(probeBytes);
+                          if (detectedMime) {
+                            setResolvedMimeType(detectedMime);
+                            setPreviewType("video");
+                            setSrc(url);
+                            setLoading(false);
+                            setIsReady(true);
+                            finalizeRequest();
+                            return;
+                          }
+                        }
+                      } catch {
+                        // Probe failed, continue with regular fetch
+                      }
+                    }
+                  }
+                } catch {
+                  // HEAD failed, continue with regular fetch
+                }
+              } else {
+                // Has extension and is already detected as video
+                setSrc(url);
+                setLoading(false);
+                setIsReady(true);
+                finalizeRequest();
+                return;
               }
             }
-            setLoading(false);
-          } catch (error) {
-            if (!controller.signal.aborted && !cancelled) {
+          }
+
+          const headers: Record<string, string> = {};
+          if (requiresAuth && signTemplate) {
+            const parsed = new URL(url, window.location.href);
+            headers.Authorization = await buildAuthorizationHeader(signTemplate, "get", {
+              hash: sha,
+              serverUrl: `${parsed.protocol}//${parsed.host}`,
+              urlPath: `${parsed.pathname}${parsed.search}`,
+              expiresInSeconds: 120,
+            });
+          }
+
+          const response = await fetch(url, {
+            method: "GET",
+            headers,
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            if (!controller.signal.aborted) {
               clearCachedPreviewSrc(previewKey);
               lastFailureKeyRef.current = previewKey;
               setFailed(true);
               setIsReady(false);
             }
-            setLoading(false);
-          } finally {
-            finalizeRequest();
+            return;
           }
-          return;
-        }
 
-        const blobData = await response.blob();
-        if (cancelled) return;
+          const mimeHint = response.headers.get("content-type");
 
-        if (await showTextPreview(blobData, mimeHint)) {
-          setLoading(false);
-          finalizeRequest();
-          return;
-        }
+          if (isPrivate && privateEncryption) {
+            const encryptedBuffer = await response.arrayBuffer();
+            if (cancelled) return;
+            try {
+              if (privateEncryption.algorithm !== "AES-GCM") {
+                throw new Error(`Unsupported encryption algorithm: ${privateEncryption.algorithm}`);
+              }
+              const decryptedBuffer = await decryptPrivateBlob(encryptedBuffer, {
+                algorithm: "AES-GCM",
+                key: privateEncryption.key,
+                iv: privateEncryption.iv,
+                originalName: privateMeta?.name,
+                originalType: privateMeta?.type,
+                originalSize: privateMeta?.size,
+              });
+              const mimeType = effectiveType || mimeHint || "application/octet-stream";
+              const decryptedBlob = new Blob([decryptedBuffer], { type: mimeType });
+              if (await showTextPreview(decryptedBlob, mimeType)) {
+                setLoading(false);
+                finalizeRequest();
+                return;
+              }
+              assignObjectUrl(decryptedBlob);
+              const inferred =
+                inferKind(effectiveType ?? mimeType, effectiveName ?? url) ??
+                inferKind(mimeType, effectiveName ?? url);
+              if (inferred && inferred !== previewType) {
+                if (inferred === "image" || inferred === "video") {
+                  setPreviewType(inferred);
+                }
+              }
+              setLoading(false);
+            } catch (error) {
+              if (!controller.signal.aborted && !cancelled) {
+                clearCachedPreviewSrc(previewKey);
+                lastFailureKeyRef.current = previewKey;
+                setFailed(true);
+                setIsReady(false);
+              }
+              setLoading(false);
+            } finally {
+              finalizeRequest();
+            }
+            return;
+          }
 
-        if (!requiresAuth) {
-          const resolvedMime = mimeHint ?? effectiveType;
-          if (resolvedMime === "application/pdf" || isPdfType(resolvedMime, effectiveName ?? url)) {
-            setPreviewType(previous => (previous === "pdf" ? previous : "pdf"));
-          } else if (isDocType(resolvedMime, effectiveName ?? url)) {
-            setPreviewType(previous => (previous === "doc" ? previous : "doc"));
-          } else if (resolvedMime?.startsWith("image/") && previewType !== "image") {
-            setPreviewType("image");
-          } else if (resolvedMime?.startsWith("video/") && previewType !== "video") {
-            setPreviewType("video");
+          const blobData = await response.blob();
+          if (cancelled) return;
+
+          if (await showTextPreview(blobData, mimeHint)) {
+            setLoading(false);
+            finalizeRequest();
+            return;
+          }
+
+          if (!requiresAuth) {
+            const resolvedMime = mimeHint ?? effectiveType;
+            if (resolvedMime === "application/pdf" || isPdfType(resolvedMime, effectiveName ?? url)) {
+              setPreviewType(previous => (previous === "pdf" ? previous : "pdf"));
+            } else if (isDocType(resolvedMime, effectiveName ?? url)) {
+              setPreviewType(previous => (previous === "doc" ? previous : "doc"));
+            } else if (resolvedMime?.startsWith("image/") && previewType !== "image") {
+              setPreviewType("image");
+            } else if (resolvedMime?.startsWith("video/") && previewType !== "video") {
+              setPreviewType("video");
+            }
+            assignObjectUrl(blobData);
+            setLoading(false);
+            finalizeRequest();
+            return;
+          }
+
+          if (allowPersistentCache && cacheServerHint) {
+            void cachePreviewBlob(cacheServerHint, sha, blobData).catch(() => undefined);
           }
           assignObjectUrl(blobData);
           setLoading(false);
+        } catch (error) {
+          if (!controller.signal.aborted && !cancelled) {
+            clearCachedPreviewSrc(previewKey);
+            lastFailureKeyRef.current = previewKey;
+            setFailed(true);
+            setIsReady(false);
+          }
+          setLoading(false);
+        } finally {
           finalizeRequest();
-          return;
         }
+      };
 
-        if (allowPersistentCache && cacheServerHint) {
-          void cachePreviewBlob(cacheServerHint, sha, blobData).catch(() => undefined);
-        }
-        assignObjectUrl(blobData);
+      if (!isVisible && variant === "inline") {
         setLoading(false);
-      } catch (error) {
-        if (!controller.signal.aborted && !cancelled) {
-          clearCachedPreviewSrc(previewKey);
-          lastFailureKeyRef.current = previewKey;
-          setFailed(true);
-          setIsReady(false);
+        activeRequestRef.current = null;
+        return;
+      }
+
+      load();
+
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }, [
+      cacheServerHint,
+      isVisible,
+      metaSuggestsText,
+      previewKey,
+      releaseObjectUrl,
+      requiresAuth,
+      sha,
+      signTemplate,
+      src,
+      effectiveType,
+      effectiveName,
+      url,
+      variant,
+      isPrivate,
+      privateEncryption,
+      previewType,
+    ]);
+
+    useEffect(() => {
+      if (!previewKey) return;
+      if (isVisible) {
+        if (!hasReportedVisibilityRef.current) {
+          hasReportedVisibilityRef.current = true;
+          onVisible?.(sha);
         }
-        setLoading(false);
-      } finally {
-        finalizeRequest();
+      } else {
+        hasReportedVisibilityRef.current = false;
       }
-    };
+    }, [isVisible, onVisible, previewKey, sha]);
 
-    if (!isVisible && variant === "inline") {
-      setLoading(false);
-      activeRequestRef.current = null;
-      return;
-    }
-
-    load();
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [
-    cacheServerHint,
-    isVisible,
-    metaSuggestsText,
-    previewKey,
-    releaseObjectUrl,
-    requiresAuth,
-    sha,
-    signTemplate,
-    src,
-    effectiveType,
-    effectiveName,
-    url,
-    variant,
-    isPrivate,
-    privateEncryption,
-    previewType,
-  ]);
-
-  useEffect(() => {
-    if (!previewKey) return;
-    if (isVisible) {
-      if (!hasReportedVisibilityRef.current) {
-        hasReportedVisibilityRef.current = true;
-        onVisible?.(sha);
-      }
-    } else {
-      hasReportedVisibilityRef.current = false;
-    }
-  }, [isVisible, onVisible, previewKey, sha]);
-
-  useEffect(() => {
-    if (previewType === "pdf" || previewType === "doc") {
-      setIsReady(true);
-      setLoading(false);
-      setFailed(false);
-    }
-  }, [previewType]);
-
-  const isPdf = previewType === "pdf";
-  const isDoc = previewType === "doc";
-  const isStaticPreview = isPdf || isDoc;
-  const showMedia = !isStaticPreview && Boolean(src) && !failed && Boolean(url);
-  const isVideo = showMedia && previewType === "video";
-  const isImage = showMedia && previewType === "image";
-  const showLoading = !isStaticPreview && loading && !showMedia && !textPreview;
-  const showUnavailable = !isStaticPreview && (failed || (!showMedia && !textPreview && !loading));
-
-  const baseBackgroundClass = isLightTheme ? "bg-white" : "bg-slate-950/80";
-  const classNames = `relative flex h-full w-full items-center justify-center overflow-hidden ${baseBackgroundClass} ${
-    className ?? ""
-  }`;
-  const textPreviewWrapperClass = isLightTheme
-    ? "px-4 py-3 text-xs text-slate-700"
-    : "px-4 py-3 text-xs text-slate-200";
-  const textPreviewPreClass = isLightTheme
-    ? "line-clamp-6 whitespace-pre-wrap break-words text-[11px] leading-snug text-slate-800"
-    : "line-clamp-6 whitespace-pre-wrap break-words text-[11px] leading-snug";
-
-  const blurhashPlaceholder = blurhash ? (
-    <BlurhashThumbnail
-      hash={blurhash.hash}
-      width={blurhash.width}
-      height={blurhash.height}
-      alt={effectiveName}
-    />
-  ) : null;
-
-  const docBackgroundClass = isLightTheme
-    ? "border border-slate-200 bg-gradient-to-br from-purple-100 via-white to-slate-100"
-    : "border border-slate-800/80 bg-gradient-to-br from-purple-900/70 via-slate-900 to-slate-950";
-  const docIconClass = isLightTheme ? "text-purple-600" : "text-purple-200";
-  const pdfBackgroundClass = isLightTheme
-    ? "border border-slate-200 bg-gradient-to-br from-red-100 via-white to-slate-100"
-    : "border border-slate-800/80 bg-gradient-to-br from-red-900/70 via-slate-900 to-slate-950";
-  const pdfIconClass = isLightTheme ? "text-red-500" : "text-red-200";
-
-  const content = textPreview ? (
-    <div className={textPreviewWrapperClass}>
-      <pre className={textPreviewPreClass}>
-        {textPreview.content}
-        {textPreview.truncated ? " …" : ""}
-      </pre>
-    </div>
-  ) : isImage ? (
-    <img
-      src={src ?? undefined}
-      alt={effectiveName}
-      className={`max-h-full max-w-full object-contain transition-opacity duration-200 ${
-        isReady ? "opacity-100" : "opacity-0"
-      }`}
-      loading="lazy"
-      onLoad={() => {
+    useEffect(() => {
+      if (previewType === "pdf" || previewType === "doc") {
         setIsReady(true);
         setLoading(false);
         setFailed(false);
-        detectRef.current?.(sha, "image");
-      }}
-      onError={() => {
-        clearCachedPreviewSrc(previewKey);
-        releaseObjectUrl();
-        setFailed(true);
-      }}
-    />
-  ) : isVideo ? (
-    <video
-      src={src ?? undefined}
-      className={`max-h-full max-w-full transition-opacity duration-200 ${
-        isReady ? "opacity-100" : "opacity-0"
-      }`}
-      controls={variant === "dialog"}
-      muted
-      onCanPlay={() => {
-        setIsReady(true);
-        setLoading(false);
-        setFailed(false);
-        detectRef.current?.(sha, "video");
-      }}
-      onError={() => {
-        clearCachedPreviewSrc(previewKey);
-        releaseObjectUrl();
-        setFailed(true);
-      }}
-    />
-  ) : isDoc ? (
-    <div
-      className={`flex h-full w-full items-center justify-center rounded-2xl ${docBackgroundClass} transition-opacity duration-200 ${
-        isReady ? "opacity-100" : "opacity-0"
-      } ${variant === "dialog" ? "mx-4 my-4" : ""}`}
-    >
-      <DocumentIcon
-        size={fallbackIconSize ?? (variant === "dialog" ? 120 : 56)}
-        className={docIconClass}
-        aria-hidden="true"
+      }
+    }, [previewType]);
+
+    const isPdf = previewType === "pdf";
+    const isDoc = previewType === "doc";
+    const isStaticPreview = isPdf || isDoc;
+    const showMedia = !isStaticPreview && Boolean(src) && !failed && Boolean(url);
+    const isVideo = showMedia && previewType === "video";
+    const isImage = showMedia && previewType === "image";
+    const showLoading = !isStaticPreview && loading && !showMedia && !textPreview;
+    const showUnavailable = !isStaticPreview && (failed || (!showMedia && !textPreview && !loading));
+
+    const baseBackgroundClass = isLightTheme ? "bg-white" : "bg-slate-950/80";
+    const classNames = `relative flex h-full w-full items-center justify-center overflow-hidden ${baseBackgroundClass} ${className ?? ""
+      }`;
+    const textPreviewWrapperClass = isLightTheme
+      ? "px-4 py-3 text-xs text-slate-700"
+      : "px-4 py-3 text-xs text-slate-200";
+    const textPreviewPreClass = isLightTheme
+      ? "line-clamp-6 whitespace-pre-wrap break-words text-[11px] leading-snug text-slate-800"
+      : "line-clamp-6 whitespace-pre-wrap break-words text-[11px] leading-snug";
+
+    const blurhashPlaceholder = blurhash ? (
+      <BlurhashThumbnail
+        hash={blurhash.hash}
+        width={blurhash.width}
+        height={blurhash.height}
+        alt={effectiveName}
       />
-    </div>
-  ) : isPdf ? (
-    <div
-      className={`flex h-full w-full items-center justify-center rounded-2xl ${pdfBackgroundClass} transition-opacity duration-200 ${
-        isReady ? "opacity-100" : "opacity-0"
-      } ${variant === "dialog" ? "mx-4 my-4" : ""}`}
-    >
-      <FileTypeIcon
-        kind="pdf"
-        size={fallbackIconSize ?? (variant === "dialog" ? 120 : 56)}
-        className={pdfIconClass}
-        aria-hidden="true"
-      />
-    </div>
-  ) : null;
+    ) : null;
 
-  const loadingOverlayClass = isLightTheme
-    ? "absolute inset-0 flex items-center justify-center bg-white/80 text-xs text-slate-600 pointer-events-none"
-    : "absolute inset-0 flex items-center justify-center bg-slate-950/70 text-xs text-slate-300 pointer-events-none";
-  const overlayBorderClass = isLightTheme ? "border-slate-200" : "border-slate-800/80";
+    const docBackgroundClass = isLightTheme
+      ? "border border-slate-200 bg-gradient-to-br from-purple-100 via-white to-slate-100"
+      : "border border-slate-800/80 bg-gradient-to-br from-purple-900/70 via-slate-900 to-slate-950";
+    const docIconClass = isLightTheme ? "text-purple-600" : "text-purple-200";
+    const pdfBackgroundClass = isLightTheme
+      ? "border border-slate-200 bg-gradient-to-br from-red-100 via-white to-slate-100"
+      : "border border-slate-800/80 bg-gradient-to-br from-red-900/70 via-slate-900 to-slate-950";
+    const pdfIconClass = isLightTheme ? "text-red-500" : "text-red-200";
 
-  const overlayConfig = useMemo(() => {
-    const baseSize = fallbackIconSize ?? (variant === "dialog" ? 96 : 48);
-    const gradient = (light: string, dark: string) => (isLightTheme ? light : dark);
-    const iconColor = (light: string, dark: string) => (isLightTheme ? light : dark);
-    switch (fallbackIconKind) {
-      case "music":
-        return {
-          background: gradient(
-            "bg-gradient-to-br from-emerald-100 via-white to-slate-100",
-            "bg-gradient-to-br from-emerald-900/70 via-slate-900 to-slate-950",
-          ),
-          icon: (
-            <MusicIcon
-              size={baseSize}
-              className={iconColor("text-emerald-600", "text-emerald-200")}
-              aria-hidden="true"
-            />
-          ),
-        };
-      case "video":
-        return {
-          background: gradient(
-            "bg-gradient-to-br from-sky-100 via-white to-slate-100",
-            "bg-gradient-to-br from-sky-900/70 via-slate-900 to-slate-950",
-          ),
-          icon: (
-            <VideoIcon
-              size={baseSize}
-              className={iconColor("text-sky-600", "text-sky-200")}
-              aria-hidden="true"
-            />
-          ),
-        };
-      case "pdf":
-        return {
-          background: gradient(
-            "bg-gradient-to-br from-red-100 via-white to-slate-100",
-            "bg-gradient-to-br from-red-900/70 via-slate-900 to-slate-950",
-          ),
-          icon: (
-            <FileTypeIcon
-              kind="pdf"
-              size={baseSize}
-              className={iconColor("text-red-500", "text-red-200")}
-              aria-hidden="true"
-            />
-          ),
-        };
-      case "folder":
-        return {
-          background: gradient(
-            "bg-gradient-to-br from-amber-100 via-white to-slate-100",
-            "bg-gradient-to-br from-amber-900/70 via-slate-900 to-slate-950",
-          ),
-          icon: (
-            <FileTypeIcon
-              kind="folder"
-              size={baseSize}
-              className={iconColor("text-amber-600", "text-amber-200")}
-              aria-hidden="true"
-            />
-          ),
-        };
-      case "doc":
-      case "document":
-        return {
-          background: gradient(
-            "bg-gradient-to-br from-purple-100 via-white to-slate-100",
-            "bg-gradient-to-br from-purple-900/70 via-slate-900 to-slate-950",
-          ),
-          icon: (
-            <DocumentIcon
-              size={baseSize}
-              className={iconColor("text-purple-600", "text-purple-200")}
-              aria-hidden="true"
-            />
-          ),
-        };
-      default:
-        return {
-          background: gradient("bg-slate-200", "bg-slate-950/70"),
-          icon: (
-            <FileTypeIcon
-              kind={fallbackIconKind}
-              size={baseSize}
-              className={iconColor("text-slate-600", "text-slate-300")}
-              aria-hidden="true"
-            />
-          ),
-        };
-    }
-  }, [fallbackIconKind, fallbackIconSize, variant, isLightTheme]);
-
-  const showBlurhashPlaceholder = Boolean(
-    blurhashPlaceholder && !textPreview && !showMedia && !isStaticPreview,
-  );
-  const showLoadingOverlay = showLoading && !showBlurhashPlaceholder;
-  const showUnavailableOverlay = showUnavailable && !showBlurhashPlaceholder;
-
-  return (
-    <div ref={observeTarget} className={classNames}>
-      {showBlurhashPlaceholder ? (
-        <div className="absolute inset-0">{blurhashPlaceholder}</div>
-      ) : null}
-      {content}
-      {showLoadingOverlay && <div className={loadingOverlayClass}>Loading preview…</div>}
-      {showUnavailableOverlay && (
-        <div
-          className={`absolute inset-0 flex items-center justify-center rounded-2xl border ${overlayBorderClass} ${overlayConfig.background} ${
-            variant === "dialog" ? "mx-4 my-4" : ""
+    const content = textPreview ? (
+      <div className={textPreviewWrapperClass}>
+        <pre className={textPreviewPreClass}>
+          {textPreview.content}
+          {textPreview.truncated ? " …" : ""}
+        </pre>
+      </div>
+    ) : isImage ? (
+      <img
+        src={src ?? undefined}
+        alt={effectiveName}
+        className={`max-h-full max-w-full object-contain transition-opacity duration-200 ${isReady ? "opacity-100" : "opacity-0"
           }`}
-        >
-          {overlayConfig.icon}
-        </div>
-      )}
-    </div>
-  );
-};
+        loading="lazy"
+        onLoad={() => {
+          setIsReady(true);
+          setLoading(false);
+          setFailed(false);
+          detectRef.current?.(sha, "image");
+        }}
+        onError={() => {
+          clearCachedPreviewSrc(previewKey);
+          releaseObjectUrl();
+          setFailed(true);
+        }}
+      />
+    ) : isVideo ? (
+      <video
+        src={src ?? undefined}
+        className={`max-h-full max-w-full transition-opacity duration-200 ${isReady ? "opacity-100" : "opacity-0"
+          }`}
+        controls={variant === "dialog"}
+        muted
+        autoPlay
+        playsInline
+        onCanPlay={() => {
+          setIsReady(true);
+          setLoading(false);
+          setFailed(false);
+          detectRef.current?.(sha, "video");
+        }}
+        onError={() => {
+          clearCachedPreviewSrc(previewKey);
+          releaseObjectUrl();
+          setFailed(true);
+        }}
+      >
+        <source src={src ?? undefined} type={resolvedMimeType || undefined} />
+      </video>
+    ) : isDoc ? (
+      <div
+        className={`flex h-full w-full items-center justify-center rounded-2xl ${docBackgroundClass} transition-opacity duration-200 ${isReady ? "opacity-100" : "opacity-0"
+          } ${variant === "dialog" ? "mx-4 my-4" : ""}`}
+      >
+        <DocumentIcon
+          size={fallbackIconSize ?? (variant === "dialog" ? 120 : 56)}
+          className={docIconClass}
+          aria-hidden="true"
+        />
+      </div>
+    ) : isPdf ? (
+      <div
+        className={`flex h-full w-full items-center justify-center rounded-2xl ${pdfBackgroundClass} transition-opacity duration-200 ${isReady ? "opacity-100" : "opacity-0"
+          } ${variant === "dialog" ? "mx-4 my-4" : ""}`}
+      >
+        <FileTypeIcon
+          kind="pdf"
+          size={fallbackIconSize ?? (variant === "dialog" ? 120 : 56)}
+          className={pdfIconClass}
+          aria-hidden="true"
+        />
+      </div>
+    ) : null;
+
+    const loadingOverlayClass = isLightTheme
+      ? "absolute inset-0 flex items-center justify-center bg-white/80 text-xs text-slate-600 pointer-events-none"
+      : "absolute inset-0 flex items-center justify-center bg-slate-950/70 text-xs text-slate-300 pointer-events-none";
+    const overlayBorderClass = isLightTheme ? "border-slate-200" : "border-slate-800/80";
+
+    const overlayConfig = useMemo(() => {
+      const baseSize = fallbackIconSize ?? (variant === "dialog" ? 96 : 48);
+      const gradient = (light: string, dark: string) => (isLightTheme ? light : dark);
+      const iconColor = (light: string, dark: string) => (isLightTheme ? light : dark);
+      switch (fallbackIconKind) {
+        case "music":
+          return {
+            background: gradient(
+              "bg-gradient-to-br from-emerald-100 via-white to-slate-100",
+              "bg-gradient-to-br from-emerald-900/70 via-slate-900 to-slate-950",
+            ),
+            icon: (
+              <MusicIcon
+                size={baseSize}
+                className={iconColor("text-emerald-600", "text-emerald-200")}
+                aria-hidden="true"
+              />
+            ),
+          };
+        case "video":
+          return {
+            background: gradient(
+              "bg-gradient-to-br from-sky-100 via-white to-slate-100",
+              "bg-gradient-to-br from-sky-900/70 via-slate-900 to-slate-950",
+            ),
+            icon: (
+              <VideoIcon
+                size={baseSize}
+                className={iconColor("text-sky-600", "text-sky-200")}
+                aria-hidden="true"
+              />
+            ),
+          };
+        case "pdf":
+          return {
+            background: gradient(
+              "bg-gradient-to-br from-red-100 via-white to-slate-100",
+              "bg-gradient-to-br from-red-900/70 via-slate-900 to-slate-950",
+            ),
+            icon: (
+              <FileTypeIcon
+                kind="pdf"
+                size={baseSize}
+                className={iconColor("text-red-500", "text-red-200")}
+                aria-hidden="true"
+              />
+            ),
+          };
+        case "folder":
+          return {
+            background: gradient(
+              "bg-gradient-to-br from-amber-100 via-white to-slate-100",
+              "bg-gradient-to-br from-amber-900/70 via-slate-900 to-slate-950",
+            ),
+            icon: (
+              <FileTypeIcon
+                kind="folder"
+                size={baseSize}
+                className={iconColor("text-amber-600", "text-amber-200")}
+                aria-hidden="true"
+              />
+            ),
+          };
+        case "doc":
+        case "document":
+          return {
+            background: gradient(
+              "bg-gradient-to-br from-purple-100 via-white to-slate-100",
+              "bg-gradient-to-br from-purple-900/70 via-slate-900 to-slate-950",
+            ),
+            icon: (
+              <DocumentIcon
+                size={baseSize}
+                className={iconColor("text-purple-600", "text-purple-200")}
+                aria-hidden="true"
+              />
+            ),
+          };
+        default:
+          return {
+            background: gradient("bg-slate-200", "bg-slate-950/70"),
+            icon: (
+              <FileTypeIcon
+                kind={fallbackIconKind}
+                size={baseSize}
+                className={iconColor("text-slate-600", "text-slate-300")}
+                aria-hidden="true"
+              />
+            ),
+          };
+      }
+    }, [fallbackIconKind, fallbackIconSize, variant, isLightTheme]);
+
+    const showBlurhashPlaceholder = Boolean(
+      blurhashPlaceholder && !textPreview && !showMedia && !isStaticPreview,
+    );
+    const showLoadingOverlay = showLoading && !showBlurhashPlaceholder;
+    const showUnavailableOverlay = showUnavailable && !showBlurhashPlaceholder;
+
+    return (
+      <div ref={observeTarget} className={classNames}>
+        {showBlurhashPlaceholder ? (
+          <div className="absolute inset-0">{blurhashPlaceholder}</div>
+        ) : null}
+        {content}
+        {showLoadingOverlay && <div className={loadingOverlayClass}>Loading preview…</div>}
+        {showUnavailableOverlay && (
+          <div
+            className={`absolute inset-0 flex items-center justify-center rounded-2xl border ${overlayBorderClass} ${overlayConfig.background} ${variant === "dialog" ? "mx-4 my-4" : ""
+              }`}
+          >
+            {overlayConfig.icon}
+          </div>
+        )}
+      </div>
+    );
+  };
 
 export function buildPreviewUrl(blob: BlossomBlob, baseUrl?: string | null) {
   if (blob.url) return blob.url;
@@ -968,7 +1024,7 @@ export function extractBlurhash(blob: BlossomBlob): BlurhashInfo | null {
   return { hash, width, height };
 }
 
-export function decideFileKind(blob: BlossomBlob, detected?: "image" | "video"): FileKind {
+export function decideFileKind(blob: BlossomBlob, detected?: "image" | "video"): FileKind | "unknown" {
   if (detected) return detected;
   if (isListLikeBlob(blob)) return "folder";
   if (isSheetType(blob.type, blob.name || blob.url)) return "sheet";
@@ -977,7 +1033,7 @@ export function decideFileKind(blob: BlossomBlob, detected?: "image" | "video"):
   if (isMusicType(blob.type, blob.name, blob.url)) return "music";
   const inferred = inferKind(blob.type, blob.name || blob.url);
   if (inferred) return inferred;
-  return "document";
+  return "unknown";
 }
 
 function inferKind(type?: string, ref?: string | null): "image" | "video" | undefined {
@@ -1001,6 +1057,67 @@ function isMusicType(type?: string, name?: string | null, url?: string | null) {
   if (hasMusicExtension(name)) return true;
   if (hasMusicExtension(url)) return true;
   return false;
+}
+
+/**
+ * Detect video MIME type from file signature (magic bytes).
+ * Returns the detected MIME type or null if not a recognized video format.
+ */
+function detectVideoMimeFromSignature(bytes: Uint8Array): string | null {
+  if (bytes.length < 12) return null;
+
+  // Check for MP4/M4V/MOV (ftyp box)
+  // Format: [4-byte size][ftyp][brand]
+  // The "ftyp" marker is at offset 4-7
+  if (
+    bytes[4] === 0x66 && // 'f'
+    bytes[5] === 0x74 && // 't'
+    bytes[6] === 0x79 && // 'y'
+    bytes[7] === 0x70    // 'p'
+  ) {
+    // Read the brand at offset 8-11
+    const brand = String.fromCharCode(bytes[8]!, bytes[9]!, bytes[10]!, bytes[11]!);
+    if (brand.startsWith("mp4") || brand === "isom" || brand === "M4V ") {
+      return "video/mp4";
+    }
+    if (brand === "qt  " || brand.startsWith("qt")) {
+      return "video/quicktime";
+    }
+    // Default to mp4 for other ftyp-based formats
+    return "video/mp4";
+  }
+
+  // WebM/MKV (EBML header: 0x1A 0x45 0xDF 0xA3)
+  if (
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  ) {
+    // Could be WebM or MKV, check for "webm" later in the stream
+    // For now, default to webm as it's more common on web
+    return "video/webm";
+  }
+
+  // AVI (RIFF....AVI)
+  if (
+    bytes[0] === 0x52 && // 'R'
+    bytes[1] === 0x49 && // 'I'
+    bytes[2] === 0x46 && // 'F'
+    bytes[3] === 0x46 && // 'F'
+    bytes[8] === 0x41 && // 'A'
+    bytes[9] === 0x56 && // 'V'
+    bytes[10] === 0x49  // 'I'
+  ) {
+    return "video/x-msvideo";
+  }
+
+  // MPEG-TS (0x47 sync byte, typical at start of transport stream)
+  if (bytes[0] === 0x47) {
+    return "video/mp2t";
+  }
+
+  return null;
 }
 
 function isPdfType(type?: string, ref?: string | null) {
@@ -1122,174 +1239,174 @@ export const AudioCoverImage: React.FC<{
   coverEntry,
   targetSize,
 }) => {
-  const [failed, setFailed] = useState(false);
-  const coverEncryption = coverEntry?.encryption;
-  const coverMetadata = coverEntry?.metadata;
-  const preferredSize = Math.max(64, Math.min(targetSize ?? 256, 384));
-  const optimizedUrl = useMemo(() => {
-    if (requiresAuth || coverEncryption) return url;
-    try {
-      const parsed = new URL(url);
-      const candidates = [preferredSize, Math.min(preferredSize * 2, 512)];
-      const primary = new URL(parsed.toString());
-      primary.searchParams.set("w", String(candidates[0]));
-      primary.searchParams.set("h", String(candidates[0]));
-      primary.searchParams.set("fit", "cover");
-      return primary.toString();
-    } catch {
-      return url;
-    }
-  }, [coverEncryption, preferredSize, requiresAuth, url]);
-  const [src, setSrc] = useState<string | null>(
-    requiresAuth || coverEncryption ? null : optimizedUrl,
-  );
-  const [usedOptimized, setUsedOptimized] = useState(() => optimizedUrl !== url);
-  const objectUrlRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-
-    if (!url) {
-      setSrc(null);
-      setFailed(true);
-      return () => {
-        controller.abort();
-        if (objectUrlRef.current) {
-          URL.revokeObjectURL(objectUrlRef.current);
-          objectUrlRef.current = null;
-        }
-      };
-    }
-
-    const isDataUrl = url.startsWith("data:");
-    const needsFetch = (requiresAuth || Boolean(coverEncryption)) && !isDataUrl;
-    if (!needsFetch) {
-      setSrc(optimizedUrl);
-      setUsedOptimized(optimizedUrl !== url);
-      setFailed(false);
-      return () => {
-        controller.abort();
-        if (objectUrlRef.current) {
-          URL.revokeObjectURL(objectUrlRef.current);
-          objectUrlRef.current = null;
-        }
-      };
-    }
-
-    setFailed(false);
-    setSrc(null);
-
-    const loadCover = async () => {
+    const [failed, setFailed] = useState(false);
+    const coverEncryption = coverEntry?.encryption;
+    const coverMetadata = coverEntry?.metadata;
+    const preferredSize = Math.max(64, Math.min(targetSize ?? 256, 384));
+    const optimizedUrl = useMemo(() => {
+      if (requiresAuth || coverEncryption) return url;
       try {
-        const headers: Record<string, string> = {};
-        if (requiresAuth && signTemplate) {
-          if (serverType === "nip96") {
-            headers.Authorization = await buildNip98AuthHeader(signTemplate, {
-              url,
-              method: "GET",
-            });
-          } else {
-            let resource: URL | null = null;
-            try {
-              resource = new URL(url, window.location.href);
-            } catch {
-              resource = null;
+        const parsed = new URL(url);
+        const candidates = [preferredSize, Math.min(preferredSize * 2, 512)];
+        const primary = new URL(parsed.toString());
+        primary.searchParams.set("w", String(candidates[0]));
+        primary.searchParams.set("h", String(candidates[0]));
+        primary.searchParams.set("fit", "cover");
+        return primary.toString();
+      } catch {
+        return url;
+      }
+    }, [coverEncryption, preferredSize, requiresAuth, url]);
+    const [src, setSrc] = useState<string | null>(
+      requiresAuth || coverEncryption ? null : optimizedUrl,
+    );
+    const [usedOptimized, setUsedOptimized] = useState(() => optimizedUrl !== url);
+    const objectUrlRef = useRef<string | null>(null);
+
+    useEffect(() => {
+      let cancelled = false;
+      const controller = new AbortController();
+
+      if (!url) {
+        setSrc(null);
+        setFailed(true);
+        return () => {
+          controller.abort();
+          if (objectUrlRef.current) {
+            URL.revokeObjectURL(objectUrlRef.current);
+            objectUrlRef.current = null;
+          }
+        };
+      }
+
+      const isDataUrl = url.startsWith("data:");
+      const needsFetch = (requiresAuth || Boolean(coverEncryption)) && !isDataUrl;
+      if (!needsFetch) {
+        setSrc(optimizedUrl);
+        setUsedOptimized(optimizedUrl !== url);
+        setFailed(false);
+        return () => {
+          controller.abort();
+          if (objectUrlRef.current) {
+            URL.revokeObjectURL(objectUrlRef.current);
+            objectUrlRef.current = null;
+          }
+        };
+      }
+
+      setFailed(false);
+      setSrc(null);
+
+      const loadCover = async () => {
+        try {
+          const headers: Record<string, string> = {};
+          if (requiresAuth && signTemplate) {
+            if (serverType === "nip96") {
+              headers.Authorization = await buildNip98AuthHeader(signTemplate, {
+                url,
+                method: "GET",
+              });
+            } else {
+              let resource: URL | null = null;
+              try {
+                resource = new URL(url, window.location.href);
+              } catch {
+                resource = null;
+              }
+              headers.Authorization = await buildAuthorizationHeader(signTemplate, "get", {
+                hash: coverEntry?.sha256,
+                serverUrl: resource ? `${resource.protocol}//${resource.host}` : blob?.serverUrl,
+                urlPath: resource ? resource.pathname + (resource.search || "") : undefined,
+                expiresInSeconds: 300,
+              });
             }
-            headers.Authorization = await buildAuthorizationHeader(signTemplate, "get", {
-              hash: coverEntry?.sha256,
-              serverUrl: resource ? `${resource.protocol}//${resource.host}` : blob?.serverUrl,
-              urlPath: resource ? resource.pathname + (resource.search || "") : undefined,
-              expiresInSeconds: 300,
-            });
+          }
+
+          const fetchTarget = optimizedUrl;
+          const response = await fetch(fetchTarget, {
+            headers,
+            signal: controller.signal,
+            mode: "cors",
+          });
+          if (!response.ok) {
+            throw new Error(`Cover fetch failed (${response.status})`);
+          }
+
+          let imageBlob: Blob;
+          if (coverEncryption) {
+            try {
+              if (coverEncryption.algorithm !== "AES-GCM") {
+                throw new Error(`Unsupported encryption algorithm: ${coverEncryption.algorithm}`);
+              }
+              const encryptedBuffer = await response.arrayBuffer();
+              const decryptedBuffer = await decryptPrivateBlob(encryptedBuffer, {
+                algorithm: "AES-GCM",
+                key: coverEncryption.key,
+                iv: coverEncryption.iv,
+                originalName: coverMetadata?.name,
+                originalType: coverMetadata?.type,
+                originalSize: coverMetadata?.size,
+              });
+              const mimeType =
+                coverMetadata?.type || response.headers.get("content-type") || "image/jpeg";
+              imageBlob = new Blob([decryptedBuffer], { type: mimeType });
+            } catch (error) {
+              if (!cancelled) {
+                console.warn("Cover fetch decrypt failed", error);
+                setFailed(true);
+              }
+              return;
+            }
+          } else {
+            imageBlob = await response.blob();
+          }
+
+          if (cancelled) return;
+          const objectUrl = URL.createObjectURL(imageBlob);
+          objectUrlRef.current = objectUrl;
+          setSrc(objectUrl);
+          setUsedOptimized(false);
+        } catch (error) {
+          if (!cancelled) {
+            setFailed(true);
           }
         }
+      };
 
-        const fetchTarget = optimizedUrl;
-        const response = await fetch(fetchTarget, {
-          headers,
-          signal: controller.signal,
-          mode: "cors",
-        });
-        if (!response.ok) {
-          throw new Error(`Cover fetch failed (${response.status})`);
+      loadCover();
+
+      return () => {
+        cancelled = true;
+        controller.abort();
+        if (objectUrlRef.current) {
+          URL.revokeObjectURL(objectUrlRef.current);
+          objectUrlRef.current = null;
         }
+      };
+    }, [coverEncryption, coverMetadata, optimizedUrl, requiresAuth, serverType, signTemplate, url]);
 
-        let imageBlob: Blob;
-        if (coverEncryption) {
-          try {
-            if (coverEncryption.algorithm !== "AES-GCM") {
-              throw new Error(`Unsupported encryption algorithm: ${coverEncryption.algorithm}`);
-            }
-            const encryptedBuffer = await response.arrayBuffer();
-            const decryptedBuffer = await decryptPrivateBlob(encryptedBuffer, {
-              algorithm: "AES-GCM",
-              key: coverEncryption.key,
-              iv: coverEncryption.iv,
-              originalName: coverMetadata?.name,
-              originalType: coverMetadata?.type,
-              originalSize: coverMetadata?.size,
-            });
-            const mimeType =
-              coverMetadata?.type || response.headers.get("content-type") || "image/jpeg";
-            imageBlob = new Blob([decryptedBuffer], { type: mimeType });
-          } catch (error) {
-            if (!cancelled) {
-              console.warn("Cover fetch decrypt failed", error);
-              setFailed(true);
-            }
+    if (!src || failed) {
+      return <>{fallback}</>;
+    }
+
+    return (
+      <img
+        src={src}
+        alt={alt}
+        className={className}
+        loading="lazy"
+        onError={() => {
+          if (usedOptimized) {
+            setUsedOptimized(false);
+            setSrc(url);
             return;
           }
-        } else {
-          imageBlob = await response.blob();
-        }
-
-        if (cancelled) return;
-        const objectUrl = URL.createObjectURL(imageBlob);
-        objectUrlRef.current = objectUrl;
-        setSrc(objectUrl);
-        setUsedOptimized(false);
-      } catch (error) {
-        if (!cancelled) {
           setFailed(true);
-        }
-      }
-    };
-
-    loadCover();
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
-        objectUrlRef.current = null;
-      }
-    };
-  }, [coverEncryption, coverMetadata, optimizedUrl, requiresAuth, serverType, signTemplate, url]);
-
-  if (!src || failed) {
-    return <>{fallback}</>;
-  }
-
-  return (
-    <img
-      src={src}
-      alt={alt}
-      className={className}
-      loading="lazy"
-      onError={() => {
-        if (usedOptimized) {
-          setUsedOptimized(false);
-          setSrc(url);
-          return;
-        }
-        setFailed(true);
-      }}
-      draggable={false}
-    />
-  );
-};
+        }}
+        draggable={false}
+      />
+    );
+  };
 
 const blurhashDataUrlCache = new Map<string, string>();
 

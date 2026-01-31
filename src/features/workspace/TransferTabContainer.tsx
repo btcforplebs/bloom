@@ -61,6 +61,8 @@ type TransferFeedbackTone =
 
 type TransferPhase = "idle" | "transferring" | "completed" | "attention";
 
+const INITIAL_SYNC_STATUS: SyncStatus = { state: "idle", progress: 0 };
+
 export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
   active,
   onBackToBrowse,
@@ -90,7 +92,7 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
   const [syncTransfers, setSyncTransfers] = useState<TransferState[]>([]);
   const [autoSyncedServers, setAutoSyncedServers] = useState<string[]>([]);
   const [syncRunToken, setSyncRunToken] = useState(0);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>({ state: "idle", progress: 0 });
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(INITIAL_SYNC_STATUS);
 
   const syncQueueRef = useRef<Set<string>>(new Set());
   const nextSyncAttemptRef = useRef<Map<string, number>>(new Map());
@@ -184,9 +186,9 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
             folderPathForPrivate === undefined
               ? entry.metadata
               : {
-                  ...(entry.metadata ?? {}),
-                  folderPath: folderPathForPrivate,
-                },
+                ...(entry.metadata ?? {}),
+                folderPath: folderPathForPrivate,
+              },
           updatedAt: nowSeconds,
         };
         try {
@@ -282,7 +284,6 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
     return "text-emerald-300";
   }, [transferFeedback]);
 
-  const transferActivity = useMemo(() => manualTransfers.slice().reverse(), [manualTransfers]);
 
   const syncEnabledUrlSet = useMemo(() => new Set(syncEnabledServerUrls), [syncEnabledServerUrls]);
   const autoSyncedSet = useMemo(() => new Set(autoSyncedServers), [autoSyncedServers]);
@@ -381,18 +382,30 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
         { transferred: 0, total: 0 },
       );
       const progress = totals.total > 0 ? totals.transferred / totals.total : 0;
-      setSyncStatus({ state: "syncing", progress });
+      setSyncStatus(prev => {
+        if (prev.state === "syncing" && Math.abs(prev.progress - progress) < 0.001) return prev;
+        return { state: "syncing", progress };
+      });
       return;
     }
     if (syncTransfers.some(item => item.status === "error")) {
-      setSyncStatus({ state: "error", progress: 0 });
+      setSyncStatus(prev => {
+        if (prev.state === "error") return prev;
+        return { state: "error", progress: 0 };
+      });
       return;
     }
     if (allLinkedServersSynced) {
-      setSyncStatus({ state: "synced", progress: 1 });
+      setSyncStatus(prev => {
+        if (prev.state === "synced") return prev;
+        return { state: "synced", progress: 1 };
+      });
       return;
     }
-    setSyncStatus({ state: "idle", progress: 0 });
+    setSyncStatus(prev => {
+      if (prev.state === "idle") return prev;
+      return INITIAL_SYNC_STATUS;
+    });
   }, [allLinkedServersSynced, syncTransfers]);
 
   useEffect(() => {
@@ -478,10 +491,10 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
                 prev.map(item =>
                   item.id === transferId
                     ? {
-                        ...item,
-                        transferred: loaded,
-                        total,
-                      }
+                      ...item,
+                      transferred: loaded,
+                      total,
+                    }
                     : item,
                 ),
               );
@@ -611,11 +624,11 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
               prev.map(item =>
                 item.id === transferId
                   ? {
-                      ...item,
-                      transferred: item.total || totalSize,
-                      total: item.total || totalSize,
-                      status: "success",
-                    }
+                    ...item,
+                    transferred: item.total || totalSize,
+                    total: item.total || totalSize,
+                    status: "success",
+                  }
                   : item,
               ),
             );
@@ -675,10 +688,10 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
               prev.map(item =>
                 item.id === transferId
                   ? {
-                      ...item,
-                      status: "error",
-                      message: syncErrorMessage,
-                    }
+                    ...item,
+                    status: "error",
+                    message: syncErrorMessage,
+                  }
                   : item,
               ),
             );
@@ -992,10 +1005,10 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
                       prev.map(item =>
                         item.id === transferId
                           ? {
-                              ...item,
-                              transferred: loaded,
-                              total: totalProgress,
-                            }
+                            ...item,
+                            transferred: loaded,
+                            total: totalProgress,
+                          }
                           : item,
                       ),
                     );
@@ -1026,10 +1039,10 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
                     prev.map(item =>
                       item.id === transferId
                         ? {
-                            ...item,
-                            transferred: loaded,
-                            total: totalProgress,
-                          }
+                          ...item,
+                          transferred: loaded,
+                          total: totalProgress,
+                        }
                         : item,
                     ),
                   );
@@ -1060,10 +1073,10 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
                     prev.map(item =>
                       item.id === transferId
                         ? {
-                            ...item,
-                            transferred: loaded,
-                            total: totalProgress,
-                          }
+                          ...item,
+                          transferred: loaded,
+                          total: totalProgress,
+                        }
                         : item,
                     ),
                   );
@@ -1089,11 +1102,11 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
               prev.map(item =>
                 item.id === transferId
                   ? {
-                      ...item,
-                      transferred: item.total || totalSize,
-                      total: item.total || totalSize,
-                      status: "success",
-                    }
+                    ...item,
+                    transferred: item.total || totalSize,
+                    total: item.total || totalSize,
+                    status: "success",
+                  }
                   : item,
               ),
             );
@@ -1117,10 +1130,10 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
               prev.map(item =>
                 item.id === transferId
                   ? {
-                      ...item,
-                      status: "error",
-                      message: message || "Transfer failed",
-                    }
+                    ...item,
+                    status: "error",
+                    message: message || "Transfer failed",
+                  }
                   : item,
               ),
             );
@@ -1193,7 +1206,7 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
         transferBusy={transferBusy}
         transferFeedback={transferFeedback}
         transferFeedbackTone={transferFeedbackTone}
-        transferActivity={transferActivity}
+        transferActivity={[...syncTransfers, ...manualTransfers].slice().reverse()}
         currentTransfers={manualTransfers}
         transferPhase={transferPhase}
         toggleTransferTarget={toggleTransferTarget}
@@ -1204,6 +1217,7 @@ export const TransferTabContainer: React.FC<TransferTabContainerProps> = ({
         syncedServerCount={syncedServerCount}
         syncedServerTotal={syncedServerTotal}
         fullySyncedServerUrls={syncCoverage.shared}
+        syncStatus={syncStatus}
       />
     </Suspense>
   );

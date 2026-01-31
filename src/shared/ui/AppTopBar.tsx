@@ -38,7 +38,7 @@ const AppTopBarComponent: React.FC<AppTopBarProps> = ({
     <header className="flex flex-wrap items-center gap-4">
       <div className="flex items-center gap-3">
         <img
-          src="/bloom.webp"
+          src="./bloom.webp"
           alt="Bloom logo"
           className="h-6 w-6 rounded-md object-cover md:h-10 md:w-10 md:rounded-xl"
         />

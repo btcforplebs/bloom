@@ -12,6 +12,7 @@ import {
 } from "../../../shared/ui/icons";
 import { useIsCompactScreen } from "../../../shared/hooks/useIsCompactScreen";
 import { useSyncPipeline } from "../../../app/context/SyncPipelineContext";
+import { Nip46ConnectButton } from "./Nip46ConnectButton";
 
 type NavTab = {
   id: TabId;
@@ -78,22 +79,22 @@ const WorkspaceToolbarComponent: React.FC<WorkspaceToolbarProps> = ({
     ? React.Children.toArray(browseHeaderControls)
     : activeTab === "browse"
       ? [
-          <span
-            key="placeholder-1"
-            className={`${GROUP_BUTTON_BASE} ${GROUP_BUTTON_DEFAULT} w-11 justify-center pointer-events-none select-none`}
-            aria-hidden="true"
-          />,
-          <span
-            key="placeholder-2"
-            className={`${GROUP_BUTTON_BASE} ${GROUP_BUTTON_DEFAULT} w-11 justify-center pointer-events-none select-none`}
-            aria-hidden="true"
-          />,
-          <span
-            key="placeholder-3"
-            className={`${GROUP_BUTTON_BASE} ${GROUP_BUTTON_DEFAULT} w-11 justify-center pointer-events-none select-none`}
-            aria-hidden="true"
-          />,
-        ]
+        <span
+          key="placeholder-1"
+          className={`${GROUP_BUTTON_BASE} ${GROUP_BUTTON_DEFAULT} w-11 justify-center pointer-events-none select-none`}
+          aria-hidden="true"
+        />,
+        <span
+          key="placeholder-2"
+          className={`${GROUP_BUTTON_BASE} ${GROUP_BUTTON_DEFAULT} w-11 justify-center pointer-events-none select-none`}
+          aria-hidden="true"
+        />,
+        <span
+          key="placeholder-3"
+          className={`${GROUP_BUTTON_BASE} ${GROUP_BUTTON_DEFAULT} w-11 justify-center pointer-events-none select-none`}
+          aria-hidden="true"
+        />,
+      ]
       : [];
   const navButtonSegments = navTabs.map(item => {
     const isUploadTab = item.id === "upload";
@@ -219,6 +220,9 @@ const WorkspaceToolbarComponent: React.FC<WorkspaceToolbarProps> = ({
           </button>
           {browseControlsSegments}
           {navButtonSegments}
+        </div>
+        <div className="ml-3 pl-3 border-l border-slate-800">
+          <Nip46ConnectButton />
         </div>
       </div>
     </nav>

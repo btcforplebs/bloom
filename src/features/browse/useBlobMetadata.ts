@@ -14,6 +14,7 @@ type ServerType = "blossom" | "nip96" | "satellite";
 export type BlobResolvedMeta = {
   type?: string;
   name?: string;
+  createdAt?: number;
 };
 
 export type BlobMetadataState = {
@@ -89,20 +90,54 @@ export const useBlobMetadata = (
 
   useEffect(() => {
     setResolvedMeta(prev => {
-      const next: Record<string, BlobResolvedMeta> = {};
+      let changed = false;
+      const next = { ...prev };
       blobs.forEach(blob => {
-        const meta = prev[blob.sha256];
-        if (meta) next[blob.sha256] = meta;
+        const sha = blob.sha256;
+        if (!sha) return;
+
+        const stored = getStoredBlobMetadata(blob.serverUrl ?? baseUrl, sha);
+        if (stored) {
+          const current = next[sha];
+          if (
+            !current ||
+            current.type !== (stored.type ?? undefined) ||
+            current.name !== (stored.name ?? undefined) ||
+            current.createdAt !== stored.createdAt
+          ) {
+            next[sha] = {
+              type: stored.type ?? undefined,
+              name: stored.name ?? undefined,
+              createdAt: stored.createdAt,
+            };
+            changed = true;
+          }
+        }
       });
-      return next;
+      return changed ? next : prev;
     });
     setDetectedKinds(prev => {
+      let changed = false;
       const next: Record<string, "image" | "video"> = {};
       blobs.forEach(blob => {
         const kind = prev[blob.sha256];
-        if (kind) next[blob.sha256] = kind;
+        if (kind) {
+          next[blob.sha256] = kind;
+        }
       });
-      return next;
+      const prevKeys = Object.keys(prev);
+      const nextKeys = Object.keys(next);
+      if (prevKeys.length !== nextKeys.length) {
+        changed = true;
+      } else {
+        for (const key of nextKeys) {
+          if (next[key] !== prev[key]) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      return changed ? next : prev;
     });
     const lookup = new Map<string, BlossomBlob>();
     blobs.forEach(blob => {

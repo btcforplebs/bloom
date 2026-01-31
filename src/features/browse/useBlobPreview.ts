@@ -56,19 +56,19 @@ export const useBlobPreview = (options?: PreviewOptions) => {
           ? [...context.directLinks]
           : blob.url
             ? [
-                {
-                  url: blob.url,
-                  label: (() => {
-                    try {
-                      const parsed = new URL(blob.url);
-                      const origin = parsed.origin.replace(/\/+$/, "");
-                      return deriveServerNameFromUrl(origin) || parsed.host || origin;
-                    } catch {
-                      return deriveServerNameFromUrl(blob.url) || blob.url;
-                    }
-                  })(),
-                },
-              ]
+              {
+                url: blob.url,
+                label: (() => {
+                  try {
+                    const parsed = new URL(blob.url);
+                    const origin = parsed.origin.replace(/\/+$/, "");
+                    return deriveServerNameFromUrl(origin) || parsed.host || origin;
+                  } catch {
+                    return deriveServerNameFromUrl(blob.url) || blob.url;
+                  }
+                })(),
+              },
+            ]
             : [];
 
       setPreviewTarget({
@@ -146,6 +146,24 @@ function shouldDisableBlobPreview(
     return false;
   }
   if (candidates.some(value => VIDEO_EXTENSION_REGEX.test(value))) {
+    return false;
+  }
+
+  // For URLs without extensions (like Haven relay hash URLs),
+  // allow preview so BlobPreview can try to detect the type via HEAD request
+  // We need to only check the pathname, not the full URL (to avoid matching .com as an extension)
+  const getPathname = (value: string): string => {
+    try {
+      return new URL(value).pathname;
+    } catch {
+      return value;
+    }
+  };
+  const hasNoExtension = candidates.every(value => {
+    const pathname = getPathname(value);
+    return !/\.[a-z0-9]{2,5}(?:[?#]|$)/i.test(pathname);
+  });
+  if (hasNoExtension && blob.url) {
     return false;
   }
 

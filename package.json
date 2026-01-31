@@ -1,8 +1,9 @@
 {
   "name": "bloom",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
+  "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -10,10 +11,32 @@
     "analyze": "ANALYZE=true pnpm build",
     "test": "vitest",
     "both": "concurrently \"pnpm run preview\" \"cd services/private-link-proxy && pnpm start\"",
+    "electron:build": "pnpm build && tsup && electron-builder",
+    "electron:dev": "concurrently -k \"pnpm dev\" \"wait-on tcp:4175 && tsup --watch --onSuccess 'electron .'\"",
     "lint": "eslint \"{src,services}/**/*.{ts,tsx}\"",
     "lint:fix": "pnpm lint -- --fix",
     "format": "prettier --check \"**/*.{ts,tsx,js,jsx,json,css,md}\"",
     "format:write": "prettier --write \"**/*.{ts,tsx,js,jsx,json,css,md}\""
+  },
+  "build": {
+    "appId": "com.bloom.desktop",
+    "productName": "Bloom",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "icon": "public/icon-512.png",
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    }
   },
   "dependencies": {
     "@nostr-dev-kit/ndk": "^2.9.1",
@@ -42,6 +65,8 @@
     "autoprefixer": "^10.4.19",
     "baseline-browser-mapping": "^2.9.11",
     "concurrently": "^9.2.1",
+    "electron": "^40.1.0",
+    "electron-builder": "^26.4.0",
     "eslint": "^9.38.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-jsx-a11y": "^6.10.2",
@@ -53,10 +78,12 @@
     "prettier": "^3.6.2",
     "rollup-plugin-visualizer": "^5.12.0",
     "tailwindcss": "^3.4.10",
+    "tsup": "^8.5.1",
     "typescript": "^5.5.4",
     "typescript-eslint": "^8.46.2",
     "vite": "^5.4.0",
-    "vitest": "^1.6.0"
+    "vitest": "^1.6.0",
+    "wait-on": "^9.0.3"
   },
   "pnpm": {
     "overrides": {

@@ -20,16 +20,17 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const shouldAnalyze = process.env.ANALYZE === "true";
 
 export default defineConfig({
+  base: "./",
   plugins: [
     react(),
     splitVendorChunkPlugin(),
     shouldAnalyze
       ? visualizer({
-          filename: path.resolve(projectRoot, "dist/bundle-visualizer.html"),
-          template: "treemap",
-          gzipSize: true,
-          brotliSize: true,
-        })
+        filename: path.resolve(projectRoot, "dist/bundle-visualizer.html"),
+        template: "treemap",
+        gzipSize: true,
+        brotliSize: true,
+      })
       : null,
   ].filter(Boolean),
   resolve: {
@@ -38,7 +39,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 4173,
+    port: 4175,
     strictPort: true,
     allowedHosts: ["bloomapp.me"],
   },
