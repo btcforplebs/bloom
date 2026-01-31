@@ -14,13 +14,22 @@
 - **Folder Sharing:** Make folders public so anyone can view and download contents without logging in, using NIP-19 events.
 - **Metadata and File Info:** Edit file metadata anytime via NIP-94. Rename blobs, tag folders, or strip EXIF data from images on upload.
 - **Built-in Media Support:** Play audio directly in Bloom. Files with ID3 tags are automatically parsed into readable metadata.
+- **Desktop & Web:** Run Bloom as a native desktop application (Mac, Windows, Linux) or host it as a web application.
 - **Connection Management:** Easily manage your Blossom and NIP-96 media servers, and Nostr relay (NIP-65) connections.
 - **Profile Editing:** Edit your Nostr profile (kind-0) from within Bloom, and quickly choose avatars or banners from your connected servers.
 - **Customization and Sync:** Personalize your interface and settings. Optionally sync preferences across devices using NIP-77, or keep them local for privacy.
 
+## Project Structure
+
+This is a monorepo containing the Bloom client and its associated microservices:
+
+- **Bloom App (Root):** The primary user interface, built with React, Vite, and Tailwind CSS. It can be run as a standalone web app or bundled as an **Electron** desktop application.
+- **[Private Link Proxy](./services/private-link-proxy):** A Node.js microservice used to serve private, expiring, or revocable links without exposing backend Blossom URLs.
+
 ## Before You Start
 
-- You need a browser with a Nostr extension such as Alby installed, or have a remote signer such as Amber available.
+- For the web app, you need a browser with a Nostr extension such as Alby.
+- For the desktop app, you can use a remote signer such as Amber or a NIP-46 connection.
 
 ## Quick Start
 
@@ -56,7 +65,9 @@ If you want to proxy private links, follow the instructions below. This is optio
    # We recommend using a subdomain such as https://private.mydomain.com
    ```
 
-### Development Build
+### Bloom Web
+
+#### Development Build
 
 ```bash
 pnpm install
@@ -64,14 +75,38 @@ pnpm dev
 # open http://localhost:5173
 ```
 
-### Production Build
+#### Production Build
 
 ```bash
 pnpm build
 pnpm preview
 # open http://localhost:4173
-# If running the private-link-proxy, you can also use 'pnpm both' to start both the web app and the proxy service together.
 ```
+
+### Bloom Desktop (Electron)
+
+#### Development
+
+```bash
+pnpm electron:dev
+```
+
+#### Building for macOS (DMG)
+
+To generate the macOS application bundle and DMG:
+
+```bash
+# Install dependencies
+pnpm install
+
+# Build the desktop app
+pnpm electron:build
+```
+
+The resulting `.dmg` and `.zip` files will be located in the `release/` directory.
+
+> [!NOTE]
+> Building for macOS requires a machine running macOS with Xcode command line tools installed.
 
 ### Docker
 
